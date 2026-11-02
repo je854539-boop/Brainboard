@@ -107,15 +107,11 @@ def _col_letter(index: int) -> str:
     return chr(ord("A") + index)
 
 
-# Historical values that still exist verbatim in the real, live sheet from
-# before this session's renames (confirmed by actually downloading and
-# parsing it, not assumed) -- 75 of 353 real rows still say "Docs Owed"
-# and 1 still says "Jorge". Aliased on read so pulling the real sheet
-# doesn't fail on >20% of real leads just because nobody has gone back
-# and manually fixed every historical cell. New rows get the canonical
-# value via the Sheet's dropdown validation; this is purely a read-side
-# compatibility shim for rows written before the rename.
-_STATUS_ALIASES = {"Docs Owed": MasterLogStatus.DOCS_OWED}
+# "Docs Owed" is the canonical status value again (see migration
+# f8d3b5a7c2e4) -- a prior rename to "Docs Being Chased" never took hold
+# in real usage, confirmed by the live sheet still using "Docs Owed" on
+# current, not just historical, rows. No alias needed for it anymore.
+_STATUS_ALIASES: dict[str, MasterLogStatus] = {}
 _CO_BROKER_ALIASES = {"Jorge": CoBroker.BOULA}  # matches the Jorge->Boula remap already applied in Postgres
 
 
