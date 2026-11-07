@@ -612,6 +612,14 @@ class DialerCampaign(Base):
     # live lead." Default false keeps every existing campaign's
     # single-number bridge behavior exactly as it was.
     bridge_to_ring_roster: Mapped[bool] = mapped_column(nullable=False, default=False)
+    # Agent-first (click-to-call) mode: the rep's own phone
+    # (caller_connect_number, e.g. their work Android) is rung FIRST, and
+    # the merchant is only dialed once the rep answers. If the rep is busy
+    # on another line (the company dialer), they just don't pick up and the
+    # merchant is never called -- no merchant ever answers to dead air, so
+    # faster pacing can't create abandoned calls. Default false keeps every
+    # existing merchant-first campaign exactly as it was.
+    agent_first: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
     # A publicly reachable URL to a real recording of the broker pitching
     # (not a synthetic/AI voice -- deliberately, see routers/dialer.py's
     # outbound_laml docstring). When set, an answered call plays this and

@@ -293,6 +293,7 @@ class DialerCampaignOut(BaseModel):
     lead_filter: dict
     caller_connect_number: str | None
     bridge_to_ring_roster: bool
+    agent_first: bool
     pitch_recording_url: str | None
     max_attempts_per_lead: int
     max_list_size: int
@@ -313,6 +314,9 @@ class DialerCampaignCreate(BaseModel):
     # available desk takes the live lead." False keeps the existing
     # single-number bridge behavior exactly as before.
     bridge_to_ring_roster: bool = False
+    # Ring the rep's phone (caller_connect_number) first and dial the
+    # merchant only once the rep answers -- see DialerCampaign.agent_first.
+    agent_first: bool = False
     pitch_recording_url: str | None = None
     max_attempts_per_lead: int = 3
     max_list_size: int = 1000
@@ -331,6 +335,7 @@ class DialerCampaignUpdate(BaseModel):
     lead_filter: dict | None = None
     caller_connect_number: str | None = None
     bridge_to_ring_roster: bool | None = None
+    agent_first: bool | None = None
     pitch_recording_url: str | None = None
     max_attempts_per_lead: int | None = None
     max_list_size: int | None = None

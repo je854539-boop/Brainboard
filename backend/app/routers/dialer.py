@@ -454,6 +454,54 @@ async def outbound_laml(attempt_id: uuid.UUID, db: Session = Depends(get_db)):
     return _laml(f"<Response>{opener}{bridge}</Response>")
 
 
+def _attempt_company_name(db: Session, attempt: DialerCallAttempt) -> str | None:
+    if attempt.lead_uid is not None:
+        entry = db.get(MasterLogEntry, attempt.lead_uid)
+        return entry.business_name if entry else None
+    if attempt.silo_candidate_uid is not None:
+        candidate = db.get(SiloCandidate, attempt.silo_candidate_uid)
+        return candidate.company_name if candidate else None
+    return None
+
+
+@router.api_route("/laml/agent-first/{attempt_id}", methods=["GET", "POST"])
+async def agent_first_laml(attempt_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Fetched by SignalWire once the REP answers an agent-first call
+    (DialerCampaign.agent_first). The rep hears a short whisper naming
+    the business, then the merchant is dialed with the campaign's local
+    caller ID. The merchant hears the recording notice (if enabled) the
+    moment they answer, then is connected straight to the rep -- the rep
+    is already on the line, so there is never merchant-side dead air.
+    No pre-recorded pitch is played in this mode."""
+    attempt = db.get(DialerCallAttempt, attempt_id)
+    if attempt is None or not attempt.to_number:
+        return _laml("<Response><Say>Call record not found.</Say></Response>")
+
+    settings = get_settings()
+    base = settings.dialer_public_base_url.rstrip("/")
+    status_url = escape(f"{base}/api/dialer/webhooks/status/{attempt.id}")
+    from_number = db.get(DialerNumber, attempt.from_number_id) if attempt.from_number_id else None
+    caller_id = f' callerId="{escape(from_number.phone_number)}"' if from_number else ""
+
+    name = _attempt_company_name(db, attempt)
+    whisper = f"<Say>Next up: {escape(name)}.</Say>" if name else "<Say>Connecting your next call.</Say>"
+    notice_attr = (
+        f' url="{escape(f"{base}/api/dialer/laml/recording-notice")}"' if settings.dialer_recording_notice_enabled else ""
+    )
+    dial = (
+        f'<Dial{caller_id} timeout="25" record="record-from-answer" recordingStatusCallback="{status_url}" '
+        f'action="{status_url}"><Number{notice_attr}>{escape(attempt.to_number)}</Number></Dial>'
+    )
+    return _laml(f"<Response>{whisper}{dial}</Response>")
+
+
+@router.api_route("/laml/recording-notice", methods=["GET", "POST"])
+async def recording_notice_laml():
+    """Played to the merchant's leg on answer, before they're bridged to
+    the rep (LaML <Number url=...>)."""
+    return _laml(f"<Response><Say>{escape(get_settings().dialer_recording_notice_text)}</Say></Response>")
+
+
 @router.post("/webhooks/status/{attempt_id}")
 async def call_status_webhook(attempt_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
     attempt = db.get(DialerCallAttempt, attempt_id)

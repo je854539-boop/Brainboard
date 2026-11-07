@@ -301,9 +301,31 @@ class Settings(BaseSettings):
     # batch_size (not the interval toward 0) to close that gap, since a
     # smaller interval with a 1-call batch starts to look like exactly
     # the rapid-fire pattern this was built to avoid.
+    #
+    # Updated to 30s for agent-first campaigns (DialerCampaign.agent_first):
+    # there the rep's own phone rings first and the merchant is dialed only
+    # once the rep answers, so the effective rate is gated by the rep being
+    # free -- a 30s tick can't produce merchant-side dead air. Each
+    # campaign = one rep's stream, so 30s/1 call is up to ~120 calls/hour
+    # per rep, ~750 in about 6.25 hours of the window.
     dialer_pacing_enabled: bool = False
-    dialer_pacing_interval_seconds: int = 60
+    dialer_pacing_interval_seconds: int = 30
     dialer_pacing_batch_size: int = 1
+    # Per-campaign (per-rep) ceiling on calls actually placed per day
+    # (server-local midnight reset). Stacks on top of the 1,000-lead list
+    # cap, calling hours and cross-campaign DNC -- those are unchanged.
+    dialer_daily_cap_per_campaign: int = 750
+    # Agent-first only: skip a rep's tick while their previous call from
+    # the same campaign is still queued/ringing/in progress, so a rep is
+    # never rung for a new call mid-conversation. Attempts older than this
+    # many minutes are treated as stale (missed status webhook) and don't
+    # block the stream forever.
+    dialer_busy_guard_minutes: int = 15
+    # Agent-first only: play a short "this call may be recorded" notice to
+    # the merchant when they answer, before the rep is connected, since
+    # these legs are recorded.
+    dialer_recording_notice_enabled: bool = True
+    dialer_recording_notice_text: str = "This call may be recorded for quality purposes."
 
     # Brain shadow-mode scoring (services/brain.py) refreshes continuously
     # in the background instead of only on a manual "Recompute Scores"

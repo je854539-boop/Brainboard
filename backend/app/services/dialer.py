@@ -36,7 +36,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -515,6 +515,12 @@ def place_outbound_call(
         db.commit()
         return attempt
 
+    if campaign.agent_first and not campaign.caller_connect_number:
+        attempt.status = DialerCallStatus.FAILED
+        attempt.error = "agent_first campaign needs caller_connect_number (the rep's phone to ring first)"
+        db.commit()
+        return attempt
+
     number = _select_local_number(db, campaign, entry.to_number)
     if number is None:
         attempt.status = DialerCallStatus.FAILED
@@ -524,11 +530,18 @@ def place_outbound_call(
     attempt.from_number_id = number.id
 
     base = settings.dialer_public_base_url.rstrip("/")
-    laml_url = f"{base}/api/dialer/laml/outbound/{attempt.id}"
     status_url = f"{base}/api/dialer/webhooks/status/{attempt.id}"
+    if campaign.agent_first:
+        # First leg goes to the REP; the merchant leg is only dialed from
+        # the agent-first LaML once the rep has answered.
+        call_to = campaign.caller_connect_number
+        laml_url = f"{base}/api/dialer/laml/agent-first/{attempt.id}"
+    else:
+        call_to = entry.to_number
+        laml_url = f"{base}/api/dialer/laml/outbound/{attempt.id}"
     try:
         result = adapter.place_call(
-            to_number=entry.to_number, from_number=number.phone_number, laml_url=laml_url, status_callback_url=status_url
+            to_number=call_to, from_number=number.phone_number, laml_url=laml_url, status_callback_url=status_url
         )
         attempt.signalwire_call_sid = result.get("sid")
         raw_status = result.get("status")
@@ -676,6 +689,38 @@ def apply_disposition(
 
 _pacing_task: asyncio.Task | None = None
 
+_LIVE_STATUSES = (DialerCallStatus.QUEUED, DialerCallStatus.RINGING, DialerCallStatus.IN_PROGRESS)
+
+
+def _placed_today(db: Session, campaign: DialerCampaign) -> int:
+    """Calls this campaign actually placed since server-local midnight --
+    attempts that failed before placement (no number, outside hours) have
+    no placed_at and don't count against the daily cap."""
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    return db.execute(
+        select(func.count(DialerCallAttempt.id)).where(
+            DialerCallAttempt.campaign_id == campaign.id, DialerCallAttempt.placed_at >= midnight
+        )
+    ).scalar_one()
+
+
+def _rep_busy(db: Session, campaign: DialerCampaign, guard_minutes: int) -> bool:
+    """True while this campaign's previous call is still live (queued,
+    ringing or in progress) -- the rep is either on that call or being
+    rung for it, so the next one waits. Bounded by guard_minutes so a
+    missed status webhook can't freeze the rep's stream for the day."""
+    since = datetime.now(timezone.utc) - timedelta(minutes=guard_minutes)
+    return (
+        db.execute(
+            select(func.count(DialerCallAttempt.id)).where(
+                DialerCallAttempt.campaign_id == campaign.id,
+                DialerCallAttempt.status.in_(_LIVE_STATUSES),
+                DialerCallAttempt.created_at >= since,
+            )
+        ).scalar_one()
+        > 0
+    )
+
 
 def _pace_all_active_campaigns(db: Session) -> dict[str, int]:
     """One tick: run_campaign(max_calls=dialer_pacing_batch_size) for
@@ -691,7 +736,12 @@ def _pace_all_active_campaigns(db: Session) -> dict[str, int]:
     placed: dict[str, int] = {}
     campaigns = db.execute(select(DialerCampaign).where(DialerCampaign.is_active.is_(True))).scalars().all()
     for campaign in campaigns:
-        attempts = run_campaign(db, campaign, max_calls=settings.dialer_pacing_batch_size)
+        remaining = settings.dialer_daily_cap_per_campaign - _placed_today(db, campaign)
+        if remaining <= 0:
+            continue
+        if campaign.agent_first and _rep_busy(db, campaign, settings.dialer_busy_guard_minutes):
+            continue
+        attempts = run_campaign(db, campaign, max_calls=min(settings.dialer_pacing_batch_size, remaining))
         if attempts:
             placed[campaign.name] = len(attempts)
     return placed
