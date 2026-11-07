@@ -321,10 +321,22 @@ class Settings(BaseSettings):
     # many minutes are treated as stale (missed status webhook) and don't
     # block the stream forever.
     dialer_busy_guard_minutes: int = 15
-    # Agent-first only: play a short "this call may be recorded" notice to
-    # the merchant when they answer, before the rep is connected, since
-    # these legs are recorded.
-    dialer_recording_notice_enabled: bool = True
+    # Agent-first only: when to play a short "this call may be recorded"
+    # notice to the merchant on answer, before the rep is connected.
+    #   "all_party_states" (default) -- only when the merchant is in an
+    #       all-party-consent state (dialer_all_party_consent_states), by
+    #       the lead's State field, else the phone's area code; if neither
+    #       resolves, the notice plays (safe default). The rep is a party
+    #       to every call, which satisfies one-party-consent states and
+    #       federal law, so calls there are recorded without the notice.
+    #   "always" -- every call.   "never" -- no call (not recommended).
+    # Commonly cited list, not legal advice -- confirm with compliance.
+    # Interstate calls are treated by the merchant's state, since courts
+    # (e.g. California) apply the stricter state's rule to its residents.
+    dialer_recording_notice_mode: str = "all_party_states"
+    dialer_all_party_consent_states: list[str] = [
+        "CA", "CT", "DE", "FL", "IL", "MD", "MA", "MI", "MT", "NV", "NH", "OR", "PA", "WA",
+    ]
     dialer_recording_notice_text: str = "This call may be recorded for quality purposes."
 
     # Brain shadow-mode scoring (services/brain.py) refreshes continuously

@@ -486,7 +486,7 @@ async def agent_first_laml(attempt_id: uuid.UUID, db: Session = Depends(get_db))
     name = _attempt_company_name(db, attempt)
     whisper = f"<Say>Next up: {escape(name)}.</Say>" if name else "<Say>Connecting your next call.</Say>"
     notice_attr = (
-        f' url="{escape(f"{base}/api/dialer/laml/recording-notice")}"' if settings.dialer_recording_notice_enabled else ""
+        f' url="{escape(f"{base}/api/dialer/laml/recording-notice")}"' if dialer.needs_recording_notice(db, attempt) else ""
     )
     dial = (
         f'<Dial{caller_id} timeout="25" record="record-from-answer" recordingStatusCallback="{status_url}" '

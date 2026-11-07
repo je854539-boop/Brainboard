@@ -97,6 +97,75 @@ def _area_code(phone: str | None) -> str | None:
     return None
 
 
+# Area codes for the commonly cited all-party-consent states, used only as
+# a fallback when a lead has no State on file (purchased lists). Area code
+# is a heuristic -- cell numbers travel with people -- so the lead's own
+# State wins whenever it's known. Listing an extra code here only makes
+# the notice play more often, never less.
+_ALL_PARTY_AREA_CODES: dict[str, str] = {
+    **dict.fromkeys(
+        "209 213 279 310 323 341 350 369 408 415 424 442 510 530 559 562 619 626 628 650 657 661 669 707 714 747 "
+        "760 805 818 820 831 840 858 909 916 925 949 951".split(), "CA"),
+    **dict.fromkeys("203 475 860 959".split(), "CT"),
+    "302": "DE",
+    **dict.fromkeys(
+        "239 305 321 324 352 386 407 448 561 645 656 689 727 728 754 772 786 813 850 863 904 941 954".split(), "FL"),
+    **dict.fromkeys("217 224 309 312 331 447 464 618 630 708 730 773 779 815 847 861 872".split(), "IL"),
+    **dict.fromkeys("227 240 301 410 443 667".split(), "MD"),
+    **dict.fromkeys("339 351 413 508 617 774 781 857 978".split(), "MA"),
+    **dict.fromkeys("231 248 269 313 517 586 616 679 734 810 906 947 989".split(), "MI"),
+    "406": "MT",
+    **dict.fromkeys("702 725 775".split(), "NV"),
+    "603": "NH",
+    **dict.fromkeys("458 503 541 971".split(), "OR"),
+    **dict.fromkeys("215 223 267 272 412 445 484 570 582 610 717 724 814 835 878".split(), "PA"),
+    **dict.fromkeys("206 253 360 425 509 564".split(), "WA"),
+}
+
+_STATE_NAMES = {
+    "CALIFORNIA": "CA", "CONNECTICUT": "CT", "DELAWARE": "DE", "FLORIDA": "FL", "ILLINOIS": "IL",
+    "MARYLAND": "MD", "MASSACHUSETTS": "MA", "MICHIGAN": "MI", "MONTANA": "MT", "NEVADA": "NV",
+    "NEW HAMPSHIRE": "NH", "OREGON": "OR", "PENNSYLVANIA": "PA", "WASHINGTON": "WA",
+}
+
+
+def _normalize_state(raw: str | None) -> str | None:
+    if not raw or not raw.strip():
+        return None
+    value = raw.strip().upper().rstrip(".")
+    if len(value) == 2 and value.isalpha():
+        return value
+    return _STATE_NAMES.get(value)
+
+
+def needs_recording_notice(db: Session, attempt: DialerCallAttempt) -> bool:
+    """Whether the merchant on this attempt should hear the recording
+    notice -- see config.py's dialer_recording_notice_mode. In the default
+    "all_party_states" mode: the lead's own State decides when it's on
+    file; otherwise the number's area code; if neither resolves to a
+    state, the notice plays (safe default)."""
+    settings = get_settings()
+    mode = (settings.dialer_recording_notice_mode or "all_party_states").lower()
+    if mode == "always":
+        return True
+    if mode == "never":
+        return False
+    all_party = {s.upper() for s in settings.dialer_all_party_consent_states}
+
+    state = None
+    if attempt.lead_uid is not None:
+        entry = db.get(MasterLogEntry, attempt.lead_uid)
+        state = _normalize_state(entry.state) if entry else None
+    if state is not None:
+        return state in all_party
+
+    area = _area_code(attempt.to_number)
+    if area is None:
+        return True
+    area_state = _ALL_PARTY_AREA_CODES.get(area)
+    return area_state is not None and area_state in all_party
+
+
 def _last10_digits(phone: str | None) -> str | None:
     """Normalizes any NANP phone representation to its bare last-10-digit
     form so formats can be compared regardless of source -- Master Log
