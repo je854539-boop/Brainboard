@@ -121,6 +121,12 @@ def create_lead(
     db.add(StatusHistory(lead_uid=entry.lead_uid, from_status=None, to_status=status))
     log_activity(db, entry.lead_uid, ActivityEventType.CREATED, source, new_value=business_name)
 
+    # Any SignalWire calls already made to this merchant (before he became
+    # a lead) now belong to this lead; lead_calls' sweep transcribes them.
+    from app.services import lead_calls  # local: lead_calls -> dialer -> pipeline import cycle
+
+    lead_calls.link_calls_to_lead(db, entry)
+
     if entry.follow_up_date is not None:
         sync_calendar(db, entry, source)
     push_to_sheet(db, entry, source)
@@ -213,6 +219,12 @@ def convert_or_update_silo_candidate(
             source=source,
         )
         candidate.converted_lead_uid = lead.lead_uid
+        # Calls dialed to this candidate (by candidate id, not just phone)
+        # now belong to the new lead -- create_lead ran before this link existed.
+        from app.services import lead_calls
+
+        db.flush()
+        lead_calls.link_calls_to_lead(db, lead)
 
     candidate.status = new_status
     db.commit()

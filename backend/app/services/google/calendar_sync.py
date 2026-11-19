@@ -145,6 +145,45 @@ def upsert_follow_up_event(service, lead: MasterLogEntry) -> str | None:
     return event["id"]
 
 
+_LEAD_DATA_HEADER_RE = re.compile(r"\n*\s*---\s*LEAD DATA\s*---")
+
+
+def insert_line_into_notes_section(description: str, line: str) -> str:
+    """Pure helper: returns `description` with `line` added as the last
+    line of its NOTES section (right before "--- LEAD DATA ---"), or at
+    the very end if the event has no LEAD DATA block (older/hand-made
+    events). Everything else in the description is left byte-for-byte."""
+    description = description or ""
+    match = _LEAD_DATA_HEADER_RE.search(description)
+    if match is None:
+        return f"{description.rstrip()}\n{line}" if description.strip() else line
+    head, tail = description[: match.start()], description[match.start():]
+    return f"{head.rstrip()}\n{line}\n\n{tail.lstrip(chr(10))}"
+
+
+def append_line_to_event_notes(service, lead_uid: str, line: str, marker: str) -> str | None:
+    """Append-only write of one line into a lead's existing Calendar event.
+    Reads the event's CURRENT description from Google and patches only the
+    description with that line added -- never rebuilt from Postgres the way
+    upsert_follow_up_event is -- so notes typed straight into the event that
+    haven't been pulled yet are preserved. Idempotent on `marker`. Returns
+    the event id written to, or None if the lead has no event (nothing is
+    created: an event without a follow-up date would be meaningless)."""
+    calendar_id = get_settings().google_calendar_id
+    event = _find_event_by_lead_uid(service, calendar_id, lead_uid)
+    if event is None:
+        return None
+    description = event.get("description") or ""
+    if marker in description:
+        return event["id"]
+    service.events().patch(
+        calendarId=calendar_id,
+        eventId=event["id"],
+        body={"description": insert_line_into_notes_section(description, line)},
+    ).execute()
+    return event["id"]
+
+
 _UUID_RE = re.compile(r"UUID:\s*([0-9a-fA-F-]{36})")
 _NOTES_RE = re.compile(r"---\s*NOTES\s*---\s*\n(.*?)\n\s*---\s*LEAD DATA\s*---", re.DOTALL)
 _LEAD_DATA_RE = re.compile(r"---\s*LEAD DATA\s*---\s*\n(.*)", re.DOTALL)

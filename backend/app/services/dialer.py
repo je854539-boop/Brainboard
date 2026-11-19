@@ -695,14 +695,32 @@ def auto_analyze_recording(db: Session, attempt: DialerCallAttempt) -> None:
     shapes the funded-probability score. No-ops quietly if Deepgram isn't
     configured (call_analysis.analyze_call's existing no-key-no-op
     pattern), so a call still gets logged even where transcription can't
-    run."""
+    run.
+
+    With call_analysis_scope="leads_only" (the default) a call is only
+    transcribed here if it belongs to a real Master Log lead -- linked now
+    by phone/converted candidate if it isn't already. Otherwise it waits:
+    services/lead_calls.py's sweep transcribes it retroactively the moment
+    that merchant becomes a lead in the Sheet/Calendar."""
+    from app.services import lead_calls  # local: lead_calls imports this module
+
+    settings = get_settings()
+    if attempt.lead_uid is None:
+        lead_calls.link_all_unlinked_calls(db)
+        db.refresh(attempt)
+    if settings.call_analysis_scope.lower() == "leads_only":
+        if attempt.lead_uid is None or not lead_calls.is_worth_transcribing(attempt):
+            return
     try:
-        call_analysis.analyze_call(
+        recording = call_analysis.analyze_call(
             db,
             source_label=f"dialer_attempt:{attempt.id}",
             lead_uid=attempt.lead_uid,
             audio_url=attempt.recording_url,
         )
+        # Put the call on the lead's Calendar event / Sheet notes right away
+        # instead of waiting for the next sweep tick.
+        lead_calls.write_call_line(db, recording)
     except Exception:  # noqa: BLE001 -- a failed auto-analysis must not break call-status processing
         logger.exception("Auto call-analysis failed for attempt %s", attempt.id)
 

@@ -101,6 +101,32 @@ class Settings(BaseSettings):
     apollo_api_key: str = ""
     openfda_api_key: str = ""  # optional -- openFDA works unauthenticated at low volume
     deepgram_api_key: str = ""
+
+    # "Listen to the calls of leads that land in the Sheet/Calendar" --
+    # see services/lead_calls.py. "leads_only" (default) transcribes a
+    # recorded call only once it's tied to a real Master Log lead (either
+    # at the moment the recording lands, or retroactively when that number
+    # later becomes a lead), so the Brain's call data is exactly the calls
+    # behind leads that got uploaded/funded/owe docs -- not dialer noise.
+    # "all" restores the old transcribe-every-recording behavior.
+    call_analysis_scope: str = "leads_only"
+    # Connected calls shorter than this aren't worth a transcript (pickup-
+    # and-hang-up, a screener, voicemail beeps). Reasoned, not measured.
+    call_analysis_min_seconds: int = 30
+    # Background sweep: links recorded dialer calls to leads by phone
+    # number / converted silo candidate, transcribes the ones not yet
+    # analyzed, and writes one line per call into the lead's notes. Only
+    # does network work when Deepgram / Google are actually configured.
+    lead_call_sweep_enabled: bool = True
+    lead_call_sweep_interval_seconds: int = 300
+    lead_call_sweep_max_per_tick: int = 10
+    # Append one "[Brainboard] Recorded call ..." line per analyzed call to
+    # the lead's Calendar event notes and Sheet Notes cell. Append-only
+    # read-modify-write of just that text (never a full-row / full-event
+    # rewrite), so it can't clobber notes typed directly in Calendar or
+    # the Sheet that haven't been pulled into Postgres yet.
+    call_line_writeback_enabled: bool = True
+
     # FMCSA Company Snapshot / QCMobile -- confirmed free (login.gov
     # account -> FMCSA Developer Site -> "My WebKeys" -> "Get a new
     # WebKey"), appended as a webKey= query param on every call. No fee

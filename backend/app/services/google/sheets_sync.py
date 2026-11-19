@@ -367,6 +367,38 @@ def pull_master_log(db: Session, service, sheet_id: str) -> dict:
     return {"synced": synced, "failed": failed}
 
 
+MASTER_LOG_NOTES_COLUMN = "L"
+
+
+def append_line_to_notes_cell(service, sheet_id: str, lead_uid: str, line: str, marker: str) -> int | None:
+    """Append-only write of one line into a lead's Notes cell (Column L).
+    Reads that single cell's CURRENT value from the Sheet and writes back
+    only that cell -- not the whole row the way push_master_log_entry does
+    -- so notes typed into the Sheet that haven't been pulled into Postgres
+    yet are preserved. Idempotent on `marker`. Returns the row number
+    written, or None if the lead's UUID isn't in Column A."""
+    ids = (
+        service.spreadsheets().values()
+        .get(spreadsheetId=sheet_id, range=f"{MASTER_LOG_SHEET_NAME}!A2:A")
+        .execute()
+        .get("values", [])
+    )
+    column_a = [r[0] if r else "" for r in ids]
+    if lead_uid not in column_a:
+        return None
+    row_number = column_a.index(lead_uid) + 2
+    cell = f"{MASTER_LOG_SHEET_NAME}!{MASTER_LOG_NOTES_COLUMN}{row_number}"
+    current_values = service.spreadsheets().values().get(spreadsheetId=sheet_id, range=cell).execute().get("values", [])
+    current = current_values[0][0] if current_values and current_values[0] else ""
+    if marker in current:
+        return row_number
+    new_value = f"{current.rstrip()}\n{line}" if current.strip() else line
+    service.spreadsheets().values().update(
+        spreadsheetId=sheet_id, range=cell, valueInputOption="RAW", body={"values": [[new_value]]}
+    ).execute()
+    return row_number
+
+
 def push_master_log_entry(service, sheet_id: str, entry: MasterLogEntry) -> None:
     """Write a single MasterLogEntry back to its sheet row, matching on the
     UUID in Column A. Appends a new row if the UUID isn't found."""

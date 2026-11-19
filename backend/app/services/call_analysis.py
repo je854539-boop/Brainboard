@@ -18,14 +18,22 @@ from app.models.orm import CallRecording
 from app.services import pipeline
 
 DEEPGRAM_URL = "https://api.deepgram.com/v1/listen"
-DEEPGRAM_PARAMS = {
-    "model": "nova-2",
-    "smart_format": "true",
-    "punctuate": "true",
-    "diarize": "true",
-    "sentiment": "true",
-    "summarize": "v2",
-}
+# A list of pairs rather than a dict because `redact` repeats. Applications
+# get taken over the phone, so a recorded call can carry an SSN or a card /
+# account number read aloud -- Deepgram redacts those in the transcript
+# (and therefore the summary) before anything is stored here or written
+# into a lead's notes. "numbers" is deliberately NOT redacted: revenue,
+# payment and balance figures are exactly what the analysis is for.
+DEEPGRAM_PARAMS = [
+    ("model", "nova-2"),
+    ("smart_format", "true"),
+    ("punctuate", "true"),
+    ("diarize", "true"),
+    ("sentiment", "true"),
+    ("summarize", "v2"),
+    ("redact", "pci"),
+    ("redact", "ssn"),
+]
 
 
 def _parse_deepgram_response(payload: dict) -> dict:

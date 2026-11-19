@@ -22,6 +22,7 @@ from app.routers import river_surveillance as river_surveillance_router
 from app.services import brain as brain_service
 from app.services import dialer as dialer_service
 from app.services import enrichment_orchestrator
+from app.services import lead_calls
 from app.services import river_surveillance
 from app.services import silo_leadgen
 from app.services.google import calendar_sync, sheets_sync
@@ -49,7 +50,11 @@ async def lifespan(app: FastAPI):
     # Off unless DIALER_PACING_ENABLED=true -- see
     # dialer.start_pacing_loop's docstring.
     dialer_service.start_pacing_loop()
+    # On by default -- links recorded calls to the leads they became and
+    # transcribes them; see lead_calls.start_background_sweep's docstring.
+    lead_calls.start_background_sweep()
     yield
+    lead_calls.stop_background_sweep()
     river_surveillance.stop_background_polling()
     brain_service.stop_background_refresh()
     enrichment_orchestrator.stop_background_sweep()
