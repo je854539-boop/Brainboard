@@ -142,12 +142,27 @@ def _infer_industry(business_name: str, notes: str) -> str | None:
     return None
 
 
+# Lines the Brainboard itself appends to a lead's notes (services/
+# lead_calls.py's "[Brainboard] Recorded call ..." line) are machine-written,
+# not floor language. They're stripped before any lexicon/timeline read so a
+# recorded call never counts as an extra human touch, never resets "days
+# since last touch" (which sheets_sync uses to auto-advance follow-up dates),
+# and never lets Deepgram's summary wording masquerade as the floor's own
+# momentum words. The call itself still reaches the Brain -- through its
+# CallRecording features (count, sentiment), not through notes.
+MACHINE_LINE_TAG = "[Brainboard]"
+
+
+def floor_written_notes(notes: str | None) -> str:
+    return "\n".join(line for line in (notes or "").splitlines() if MACHINE_LINE_TAG not in line)
+
+
 def extract_signals(business_name: str, notes: str | None) -> dict:
     """Returns a dict of everything this lexicon can pull out of one
     lead's notes. Every field is None/empty/0 rather than a guess when
     nothing matched -- "not detected" is a real, honest answer here, not
     a gap to paper over."""
-    notes = notes or ""
+    notes = floor_written_notes(notes)
 
     lead_source_match = _LEAD_SOURCE_RE.search(notes)
     factor_rates = [float(m) for m in _FACTOR_RATE_RE.findall(notes)]
@@ -267,7 +282,7 @@ def extract_timeline(notes: str | None) -> dict:
     limitation: this only sees entries the floor actually dated: a note
     with no dates in it, or a date typo'd badly enough to not parse,
     contributes nothing to the timeline even though the text is real."""
-    notes = notes or ""
+    notes = floor_written_notes(notes)
     entries = _parse_dated_entries(notes)
     # People/handoffs/docs-in attribution still count undated header text
     # (the original note) -- a deal can be "touched" by whoever opened it
@@ -453,7 +468,7 @@ def extract_merchant_stated_readiness(notes: str | None) -> dict | None:
     ones -- a merchant revising "6-8 weeks" down to "2 weeks" later means
     the later number is what's current. Returns None if no dated entry
     has both signals -- an honest "not stated", not a guess."""
-    entries = _parse_dated_entries(notes or "")
+    entries = _parse_dated_entries(floor_written_notes(notes))
     best: dict | None = None
 
     for entry_date, text in entries:
@@ -625,7 +640,7 @@ def extract_capital_ask(notes: str | None) -> dict | None:
     (stated_on is then that entry's date; None means it only appeared in
     the undated preamble). Returns None, not a guess, when nothing states
     an actual figure (a bare "wants more" belongs to _WANTS_MORE_RE)."""
-    notes = notes or ""
+    notes = floor_written_notes(notes)
     entries = _parse_dated_entries(notes)
     first_dated = _DATE_ENTRY_RE.search(notes)
     preamble = notes[: first_dated.start()] if first_dated else notes
@@ -658,7 +673,7 @@ def extract_funded_amount_from_notes(notes: str | None) -> float | None:
     "12-20-25") got taken as a $12 origination amount, producing a
     nonsense negative percent-paid-down once compared to a real balance.
     Returns None, not a guess, when no plausible mention exists."""
-    match = _FUNDED_AMOUNT_RE.search(notes or "")
+    match = _FUNDED_AMOUNT_RE.search(floor_written_notes(notes))
     return _parse_money(match.group(0)) if match else None
 
 
@@ -678,7 +693,7 @@ def extract_funding_history_from_notes(notes: str | None) -> list[dict]:
     mentioned out of order will come out mis-ordered too. Returns an
     empty list, not a guess, when nothing matches."""
     history: list[dict] = []
-    for entry_date, text in _parse_dated_entries(notes or ""):
+    for entry_date, text in _parse_dated_entries(floor_written_notes(notes)):
         for match in _FUNDED_AMOUNT_RE.finditer(text):
             amount = _parse_money(text[match.start():match.end()])
             if amount is None:
