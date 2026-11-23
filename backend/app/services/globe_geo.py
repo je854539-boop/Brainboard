@@ -35,3 +35,20 @@ def state_centroid(state: str | None) -> tuple[float, float] | None:
     if not state:
         return None
     return US_STATE_CENTROIDS.get(state.strip().upper())
+
+
+def spread_within_state(coords: tuple[float, float], seed: str, radius_deg: float = 1.2) -> tuple[float, float]:
+    """Fans leads out around their state centroid so a state with many
+    leads reads as a lit-up cluster instead of one stacked dot.
+
+    Deterministic per lead (seeded by its uid), so a lead sits in the same
+    spot on every refresh. This is display spread only -- the position is
+    still state-level, not the merchant's real address."""
+    import hashlib
+    import math
+
+    digest = hashlib.sha256(seed.encode()).digest()
+    angle = int.from_bytes(digest[:4], "big") / 2**32 * 2 * math.pi
+    distance = math.sqrt(int.from_bytes(digest[4:8], "big") / 2**32) * radius_deg
+    lat, lon = coords
+    return (lat + distance * math.sin(angle), lon + distance * math.cos(angle) / max(math.cos(math.radians(lat)), 0.2))

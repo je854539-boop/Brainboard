@@ -6,7 +6,7 @@ from app.database import get_db
 from app.models.enums import CallAnalysisStatus
 from app.models.orm import CallRecording, GlobeSignal, LeadActivityEvent, MasterLogEntry, ShadowScore
 from app.schemas import GlobeSignalOut
-from app.services import globe_geo
+from app.services import color_key, globe_geo
 from app.services.globe import all_globe_adapters
 
 router = APIRouter(prefix="/api/globe", tags=["globe"])
@@ -27,6 +27,13 @@ def globe_sources():
 def refresh_signals(db: Session = Depends(get_db)):
     ingested = {adapter.source.value: adapter.ingest(db) for adapter in all_globe_adapters()}
     return {"ingested": ingested}
+
+
+@router.get("/color-key")
+def globe_color_key():
+    """The floor's calendar color code, in path order -- drives the globe
+    legend and lead colors (see services/color_key.py)."""
+    return color_key.legend()
 
 
 @router.get("/leads")
@@ -50,6 +57,10 @@ def globe_leads(db: Session = Depends(get_db)):
         coords = globe_geo.state_centroid(lead.state)
         if coords is None:
             continue
+        coords = globe_geo.spread_within_state(coords, str(lead.lead_uid))
+        stage, color_source = color_key.effective_stage(
+            lead.calendar_color_id, lead.calendar_color_seen_at is not None, lead.status.value
+        )
 
         activity_counts = dict(
             db.query(LeadActivityEvent.event_type, func.count())
@@ -75,6 +86,15 @@ def globe_leads(db: Session = Depends(get_db)):
                 "lead_uid": str(lead.lead_uid),
                 "business_name": lead.business_name,
                 "status": lead.status.value,
+                "color": {
+                    "name": stage.name,
+                    "hex": stage.hex,
+                    "stage": stage.stage,
+                    "whose_move": stage.whose_move,
+                    "anim": stage.anim,
+                    "active": stage.active,
+                    "source": color_source,
+                },
                 "co_broker": lead.co_broker.value,
                 "state": lead.state,
                 "latitude": coords[0],

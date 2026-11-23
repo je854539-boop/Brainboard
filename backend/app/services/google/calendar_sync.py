@@ -232,6 +232,40 @@ def parse_event_description(description: str) -> dict | None:
     return fields
 
 
+def record_event_color(db, entry: MasterLogEntry, event: dict) -> bool:
+    """Copies the floor's color code off a Calendar event onto the lead.
+
+    Google sends `colorId` only when an event has its own color; no
+    colorId means the calendar default (stored as NULL = "Default").
+    A lead can have more than one event, so the most recently updated
+    event wins: the event's own `updated` time is stored as
+    calendar_color_seen_at and an older event never overwrites a newer
+    one. Returns True if the lead changed."""
+    updated_raw = event.get("updated")
+    try:
+        event_updated = dt.datetime.fromisoformat(updated_raw.replace("Z", "+00:00")) if updated_raw else dt.datetime.now(dt.timezone.utc)
+    except ValueError:
+        event_updated = dt.datetime.now(dt.timezone.utc)
+
+    seen = entry.calendar_color_seen_at
+    if seen is not None and seen.tzinfo is None:
+        seen = seen.replace(tzinfo=dt.timezone.utc)
+    if seen is not None and event_updated < seen:
+        return False
+
+    color_id = (event.get("colorId") or "").strip() or None
+    if entry.calendar_color_id == color_id and seen is not None:
+        if event_updated > seen:
+            entry.calendar_color_seen_at = event_updated
+            db.commit()
+        return False
+
+    entry.calendar_color_id = color_id
+    entry.calendar_color_seen_at = event_updated
+    db.commit()
+    return True
+
+
 def pull_calendar_updates(db, service, calendar_id: str, since_minutes: int) -> dict:
     """Finds events updated in the last `since_minutes`, parses the ones
     that carry a lead_uid, and merges their notes/lead-data into Postgres
@@ -275,6 +309,7 @@ def pull_calendar_updates(db, service, calendar_id: str, since_minutes: int) -> 
 
             if fields:
                 pipeline.update_lead_fields(db, entry, fields, source=ActivitySource.WEBHOOK_CALENDAR)
+            record_event_color(db, entry, event)
             synced += 1
         except Exception as exc:  # noqa: BLE001 -- one bad event must not abort the rest of the poll
             db.rollback()
@@ -431,6 +466,7 @@ def reconcile_all_events(db, service, calendar_id: str) -> dict:
                             parsed["notes"] = merged
                     if parsed:
                         pipeline.update_lead_fields(db, entry, parsed, source=ActivitySource.WEBHOOK_CALENDAR)
+                    record_event_color(db, entry, event)
                     matched_by_uuid += 1
                     continue
 

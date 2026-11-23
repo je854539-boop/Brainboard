@@ -93,6 +93,13 @@ class MasterLogEntry(Base):
     transcripts_link: Mapped[str | None] = mapped_column(String(1024))
 
     calendar_event_id: Mapped[str | None] = mapped_column(String(256))
+    # The floor's color code, read straight off the linked Calendar event
+    # (Google's colorId "1".."11"; NULL = the calendar's default color).
+    # calendar_color_seen_at distinguishes "event read, no color set"
+    # (Default) from "never read yet" (fall back to status) -- see
+    # services/color_key.py::effective_stage.
+    calendar_color_id: Mapped[str | None] = mapped_column(String(8))
+    calendar_color_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     extra_columns: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
     # Not sheet columns (the A-T mapping above is fixed) -- same "extra

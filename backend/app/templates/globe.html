@@ -17,7 +17,11 @@
   <div class="flex items-center gap-2">
     <label class="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--text-dim)] cursor-pointer">
       <input type="checkbox" id="show-filtered-toggle" class="accent-[var(--amber)]" />
-      Show Dog Shit (filtered)
+      Show Tomato (dead)
+    </label>
+    <label class="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--text-dim)] cursor-pointer">
+      <input type="checkbox" id="active-only-toggle" class="accent-[var(--amber)]" />
+      Active pipeline only
     </label>
     <button id="globe-refresh-btn" class="tactical-select hover:border-[var(--amber)] hover:text-[var(--amber)]">Refresh Signals</button>
   </div>
@@ -37,7 +41,7 @@
 </div>
 
 <div class="tactical-panel p-3 mb-4">
-  <div class="stencil-header text-[10px] text-[var(--text-dim)] mb-2">13-Status Pipeline Legend</div>
+  <div class="stencil-header text-[10px] text-[var(--text-dim)] mb-2">Floor Color Code -- Pipeline Legend <span id="color-counts-total" class="text-[var(--amber)]"></span></div>
   <div id="status-legend" class="flex flex-wrap gap-x-4 gap-y-1.5 text-[10px]"></div>
 </div>
 
@@ -348,11 +352,38 @@ function clearLeadEntities() {
   leadEntityIds = [];
 }
 
+// Floor color code (services/color_key.py) -> how each color is drawn.
+// The lead's calendar color drives the marker, so the globe shows the
+// same pipeline the floor sees on the calendar.
+const COLOR_ANIM = {
+  static:     { anim: "static" },
+  solid:      { anim: "static" },
+  pulse_slow: { anim: "pulse", pulseMs: 1400 },
+  pulse:      { anim: "pulse", pulseMs: 600 },
+  pulse_fast: { anim: "pulse", pulseMs: 250 },
+  flicker:    { anim: "flicker" },
+  ring:       { anim: "ring" },
+  halo:       { anim: "halo" },
+  beacon:     { anim: "beacon", pulseMs: 600 },
+  dim:        { anim: "dim" },
+  hidden:     { anim: "hidden" },
+  flash:      { anim: "flash", flashMs: 180 },
+};
+
+function leadStyle(lead) {
+  if (lead.color && lead.color.hex) {
+    return { color: lead.color.hex, ...(COLOR_ANIM[lead.color.anim] || COLOR_ANIM.static) };
+  }
+  return STATUS_STYLE[lead.status] || STATUS_STYLE['New lead'];
+}
+
 function addLeadEntity(lead) {
-  const style = STATUS_STYLE[lead.status] || STATUS_STYLE['New lead'];
+  const style = leadStyle(lead);
   const position = Cesium.Cartesian3.fromDegrees(lead.longitude, lead.latitude, 15000);
   const id = `lead:${lead.lead_uid}`;
   const showFiltered = document.getElementById('show-filtered-toggle').checked;
+  const activeOnly = document.getElementById('active-only-toggle').checked;
+  if (activeOnly && lead.color && !lead.color.active) return null;
 
   let shape = 'dot';
   if (style.anim === 'ring') shape = 'ring';
@@ -444,6 +475,7 @@ async function refreshLeads() {
   document.getElementById('lead-count').textContent = leads.length;
   clearLeadEntities();
   for (const lead of leads) addLeadEntity(lead);
+  renderColorLegend();
   viewer.scene.requestRender();
   renderSiloCandidates(); // re-draw candidate->lead threads now that lead positions are current
 }
@@ -598,6 +630,29 @@ async function renderSourceStatus() {
   `).join('');
 }
 
+let colorKey = [];
+async function loadColorKey() {
+  try { colorKey = await fetchJSON('/api/globe/color-key'); } catch (e) { colorKey = []; }
+  renderColorLegend();
+}
+
+function renderColorLegend() {
+  if (!colorKey.length) { renderStatusLegend(); return; }
+  const counts = {};
+  for (const lead of currentLeads) {
+    const name = lead.color ? lead.color.name : 'Default';
+    counts[name] = (counts[name] || 0) + 1;
+  }
+  const live = currentLeads.filter(l => l.color && l.color.active).length;
+  document.getElementById('color-counts-total').textContent = currentLeads.length ? `-- ${live} live of ${currentLeads.length}` : '';
+  document.getElementById('status-legend').innerHTML = colorKey.map(c => `
+    <div class="flex items-center gap-1.5" title="${c.whose_move}">
+      <span class="inline-block w-2.5 h-2.5 rounded-full" style="background:${c.hex}${c.active ? '' : ';opacity:0.5'}"></span>
+      <span>${c.name} <span class="text-[var(--text-dim)]">(${c.stage})</span> <span class="text-[var(--amber)]">${counts[c.name] || 0}</span></span>
+    </div>
+  `).join('');
+}
+
 function renderStatusLegend() {
   document.getElementById('status-legend').innerHTML = Object.entries(STATUS_STYLE).map(([status, s]) => `
     <div class="flex items-center gap-1.5">
@@ -631,6 +686,7 @@ function showInfoPanel(entity) {
     const bs = props.behavioral_signals || {};
     const activity = Object.entries(bs.activity_event_counts || {}).map(([k, v]) => `${k}:${v}`).join(', ') || 'none logged';
     body.innerHTML = `
+      ${props.color ? `<div class="mb-1"><span class="text-[var(--text-dim)]">Color:</span> <span style="color:${props.color.hex}">${props.color.name}</span> -- ${props.color.stage} <span class="text-[var(--text-dim)]">(${props.color.whose_move}${props.color.source === 'status-fallback' ? '; from status, calendar color not read yet' : ''})</span></div>` : ''}
       <div class="mb-1"><span class="text-[var(--text-dim)]">Status:</span> ${props.status}</div>
       <div class="mb-1"><span class="text-[var(--text-dim)]">Co-broker:</span> ${props.co_broker}</div>
       <div class="mb-1"><span class="text-[var(--text-dim)]">State:</span> ${props.state || '--'}</div>
@@ -705,6 +761,7 @@ clickHandler.setInputAction((movement) => {
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
 document.getElementById('show-filtered-toggle').addEventListener('change', refreshLeads);
+document.getElementById('active-only-toggle').addEventListener('change', refreshLeads);
 
 document.getElementById('globe-refresh-btn').addEventListener('click', async (e) => {
   e.target.disabled = true;
@@ -733,7 +790,7 @@ document.getElementById('globe-refresh-btn').addEventListener('click', async (e)
 viewer.camera.setView({
   destination: Cesium.Cartesian3.fromDegrees(-97, 38, 9000000),
 });
-renderStatusLegend();
+loadColorKey();
 renderCountryBorders();
 renderAdmin1Borders();
 renderSeaRoutes();
