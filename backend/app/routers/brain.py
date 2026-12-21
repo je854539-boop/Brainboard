@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.orm import BrainStepScore, MasterLogEntry, ShadowScore
-from app.services import brain, data_quality, floor_ledger, lead_timeline, step_brain
+from app.services import brain, data_quality, floor_ledger, lead_timeline, positions, step_brain
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
 
@@ -149,3 +149,61 @@ def brain_lead_timeline(calendar_event_id: str, as_of: str | None = None, db: Se
         "state": lead_timeline.lead_state(events, cut),
         "events": [lead_timeline.event_view(e) for e in shown],
     }
+
+
+@router.get("/positions/{calendar_event_id}")
+def brain_lead_positions(calendar_event_id: str, as_of: str | None = None, db: Session = Depends(get_db)):
+    """One merchant's position map from Statement Math: every lender, its
+    current payment and weekly burden, fundings seen, and an ESTIMATED %
+    paid (low/high range) with the 50% and payoff dates -- plus the
+    statement features the models read. `as_of` (ISO date) cuts the
+    statements known and is the date payments are projected to."""
+    timelines = lead_timeline.build_timelines(floor_ledger.load_all(db))
+    events = timelines.get(calendar_event_id)
+    if not events:
+        raise HTTPException(status_code=404, detail="no ledger events for that calendar event id")
+    cut = dt.datetime.fromisoformat(as_of) if as_of else None
+    stmts = lead_timeline.lead_statements(events, cut)
+    if not stmts:
+        raise HTTPException(status_code=404, detail="no Statement Math months for that lead yet")
+    day = cut.date() if cut else dt.date.today()
+    return {
+        "calendar_event_id": calendar_event_id,
+        "lead_name": next((s.get("lead_name") for s in stmts if s.get("lead_name")), None),
+        "as_of": day.isoformat(),
+        "assumptions": {"factor_on_net": positions.FACTOR, "factor_range": [positions.FACTOR_LOW, positions.FACTOR_HIGH]},
+        "positions": positions.build_positions(stmts, day),
+        "features": positions.statement_features(stmts, day),
+    }
+
+
+@router.get("/renewals")
+def brain_renewal_calendar(ahead_days: int = 60, behind_days: int = 30, db: Session = Depends(get_db)):
+    """Every merchant's 50%-paid and payoff windows on positions we can
+    date, next `ahead_days` and the last `behind_days` (missed). These are
+    when his own lender's renewal desk calls him. Tomato (dead) leads are
+    left out -- red is dead -- and so are merchants that defaulted after
+    we funded them. Rows carry tags: FUNDED_BY_US (our own renewal),
+    GRAPHITE (lost, revisit), OPEN_DEAL. Dates are estimates from the net
+    wire."""
+    timelines = lead_timeline.build_timelines(floor_ledger.load_all(db))
+    by_lead, names, exclude, tags = {}, {}, {}, {}
+    for key, events in timelines.items():
+        stmts = lead_timeline.lead_statements(events)
+        if not stmts:
+            continue
+        by_lead[key] = stmts
+        names[key] = next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), key)
+        state = lead_timeline.lead_state(events)
+        stages = set(state.get("stages") or [])
+        if (state.get("last_color") or "").lower() == "tomato":
+            exclude[key] = "Tomato (dead)"
+        elif stages & {"DEFAULT_AFTER_FUNDING", "BANKRUPTCY"}:
+            exclude[key] = "defaulted after funding"
+        tags[key] = sorted(t for t, hit in (
+            ("FUNDED_BY_US", "FUNDED" in stages),
+            ("GRAPHITE", (state.get("last_color") or "").lower() == "graphite"),
+            ("OPEN_DEAL", not state.get("closed")),
+        ) if hit)
+    return positions.renewal_calendar(by_lead, names, ahead_days=ahead_days, behind_days=behind_days,
+                                      exclude=exclude, lead_tags=tags)

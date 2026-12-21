@@ -28,6 +28,8 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from app.services import positions as positions_mod
+
 DEAD_COLORS = {"tomato", "graphite"}
 DOCS_STAGES = {"DOCS_IN", "APP_IN"}
 CLOSED_STAGES = {"FUNDED", "LOST", "PRIOR_FUNDING", "DECLINED", "DEAD"}
@@ -250,7 +252,15 @@ def lead_state(events: list[Event], as_of: dt.datetime | None = None) -> dict:
         "offers": sum((r.get("stage") or "") in ("OFFER", "APPROVED") for r in lender),
         "declines": sum((r.get("stage") or "") == "DECLINED" for r in lender),
         "angles": angles,
+        # phase 2: positions, burden, stacking, % paid -- from statements known before the cut
+        "statement": positions_mod.statement_features(statements, ref.date()) if statements and ref else None,
     }
+
+
+def lead_statements(events: list[Event], as_of: dt.datetime | None = None) -> list[dict]:
+    """Statement Math months known before the cut (default: all)."""
+    seen = snapshot(events, as_of) if as_of else events
+    return [e.data for e in seen if e.kind == "statement"]
 
 
 def event_view(e: Event) -> dict:
