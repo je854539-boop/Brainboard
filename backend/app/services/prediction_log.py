@@ -60,21 +60,44 @@ def lead_key(row: dict) -> str:
 def choose_picks(scored: list[dict], pick_date: dt.date, n: int = DEFAULT_N,
                  explore_frac: float = DEFAULT_EXPLORE_FRAC) -> list[dict]:
     """scored: docs_model.forecast rows, best first. Returns every row with
-    rank, arm and propensity added (PICK / EXPLORE / UNPICKED)."""
+    rank, arm and propensity added (PICK / EXPLORE / UNPICKED).
+
+    Ties: the docs model has few features, so many leads share the exact
+    same p_7d (on 12/21 the 20th slot sat in a tie of 55). Leads tied at
+    the cut are ordered by a date-seeded shuffle instead of load order, so
+    which of them make the top n is random, not an accident of the sheet.
+    propensity is each lead's chance of landing on the list at all:
+    1.0 above the cut; slots/tied + (1 - slots/tied) * k/rest for the tie
+    at the cut; k/rest below it."""
+    rng = random.Random(int(hashlib.sha1(f"brainboard-picks:{pick_date.isoformat()}".encode()).hexdigest()[:12], 16))
     rows = [dict(r) for r in scored]
+    rows.sort(key=lambda r: -(r.get("p_7d") or 0.0))
+    k = max(1, round(n * explore_frac)) if explore_frac > 0 and len(rows) > n else 0
+    p_tie = 1.0
+    if len(rows) > n:
+        cut = rows[n - 1].get("p_7d") or 0.0
+        above = [r for r in rows if (r.get("p_7d") or 0.0) > cut]
+        tied = [r for r in rows if (r.get("p_7d") or 0.0) == cut]
+        below = [r for r in rows if (r.get("p_7d") or 0.0) < cut]
+        rng.shuffle(tied)
+        rows = above + tied + below
+        p_tie = (n - len(above)) / len(tied)
+        tied_ids = {id(r) for r in tied}
+    else:
+        tied_ids = set()
     for i, r in enumerate(rows, 1):
         r["rank"] = i
-    k = max(1, round(n * explore_frac)) if explore_frac > 0 and len(rows) > n else 0
     top = rows[:n]  # EXPLORE is added on top, never taken out of the top n
     rest = rows[len(top):]
-    seed = int(hashlib.sha1(f"brainboard-picks:{pick_date.isoformat()}".encode()).hexdigest()[:12], 16)
-    explore_idx = set(random.Random(seed).sample(range(len(rest)), min(k, len(rest)))) if rest else set()
+    explore_idx = set(rng.sample(range(len(rest)), min(k, len(rest)))) if rest else set()
     p_explore = (len(explore_idx) / len(rest)) if rest else 0.0
+    p_tied = p_tie + (1 - p_tie) * p_explore
     for r in top:
-        r["arm"], r["propensity"] = "PICK", 1.0
+        r["arm"] = "PICK"
+        r["propensity"] = round(p_tied, 4) if id(r) in tied_ids else 1.0
     for i, r in enumerate(rest):
         r["arm"] = "EXPLORE" if i in explore_idx else "UNPICKED"
-        r["propensity"] = round(p_explore, 4)
+        r["propensity"] = round(p_tied if id(r) in tied_ids else p_explore, 4)
     return rows
 
 
