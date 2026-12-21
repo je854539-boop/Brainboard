@@ -626,6 +626,16 @@ async def _pull_loop() -> None:
                     db.close()
             else:
                 logger.info("Sheet pull skipped this cycle -- Google credentials/sheet ID not configured")
+            # Floor ledger tabs ride the same cycle (services/floor_ledger.py).
+            from app.services import floor_ledger
+
+            if google_auth.is_configured() and settings.floor_ledger_pull_enabled and floor_ledger.ledger_sheet_id():
+                db = SessionLocal()
+                try:
+                    ledger = await asyncio.to_thread(floor_ledger.pull_floor_ledger, db, google_auth.sheets_service())
+                    logger.info("Floor ledger pull: %s errors=%s", ledger["rows"], list(ledger["errors"]))
+                finally:
+                    db.close()
         except Exception:  # noqa: BLE001 -- one bad cycle must not kill the loop
             logger.exception("Sheet pull failed -- will retry next cycle")
         await asyncio.sleep(get_settings().sheet_pull_interval_seconds)

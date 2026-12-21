@@ -745,3 +745,139 @@ class LeadContributor(Base):
         _pg_enum(LeadContributionReason, "lead_contribution_reason"), nullable=False
     )
     credited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# ---------------------------------------------------------------------------
+# Floor ledger -- the attempt-level and stage-level history the floor (and
+# the Brainboard sweeps) already keep in the spreadsheet's Touch Log,
+# Color Log, Deal History and Lender Response tabs. Mirrored here read-only
+# by services/floor_ledger.py (full replace per tab on every pull -- the
+# Sheet stays the source of truth) so the Brain can learn from every dial,
+# pickup, promise and lender answer instead of only from funded-vs-dead.
+# Rows link to a lead by Google Calendar event id; lead_uid is filled when a
+# MasterLogEntry carries that calendar_event_id, and is NULL otherwise (the
+# step models key on calendar_event_id, so an unlinked row still counts).
+# ---------------------------------------------------------------------------
+
+
+class FloorTouchEvent(Base):
+    """One attempt from the 'Touch Log' tab (columns A-O)."""
+
+    __tablename__ = "floor_touch_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sheet_row: Mapped[int] = mapped_column(nullable=False, index=True)
+    occurred_on: Mapped[date | None] = mapped_column(Date, index=True)
+    occurred_time: Mapped[str | None] = mapped_column(String(8))  # "HH:MM" ET, NULL when the note had no time
+    lead_name: Mapped[str | None] = mapped_column(String(512))
+    calendar_event_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    lead_uid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("master_log_entries.lead_uid", ondelete="SET NULL"), index=True
+    )
+    voice: Mapped[str | None] = mapped_column(String(64))
+    line: Mapped[str | None] = mapped_column(String(64))
+    alias: Mapped[str | None] = mapped_column(String(64))
+    channel: Mapped[str | None] = mapped_column(String(32))
+    result: Mapped[str | None] = mapped_column(String(32), index=True)
+    handoff_chain: Mapped[str | None] = mapped_column(String(256))
+    merchant_said: Mapped[str | None] = mapped_column(Text)
+    promise_due: Mapped[str | None] = mapped_column(String(64))
+    color_at_time: Mapped[str | None] = mapped_column(String(32))
+    evidence: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str | None] = mapped_column(String(64))
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FloorColorMove(Base):
+    """One calendar color change from the 'Color Log' tab."""
+
+    __tablename__ = "floor_color_moves"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sheet_row: Mapped[int] = mapped_column(nullable=False, index=True)
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), index=True)
+    lead_name: Mapped[str | None] = mapped_column(String(512), index=True)
+    phone: Mapped[str | None] = mapped_column(String(64))
+    old_color: Mapped[str | None] = mapped_column(String(32))
+    new_color: Mapped[str | None] = mapped_column(String(32))
+    stage: Mapped[str | None] = mapped_column(String(128))
+    reason: Mapped[str | None] = mapped_column(Text)
+    worked_by: Mapped[str | None] = mapped_column(String(256))
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FloorDealMilestone(Base):
+    """One stage tag from the 'Deal History' tab (LEAD_CREATED, DOCS_IN,
+    SUBMITTED, OFFER, FUNDED, LOST, PRIOR_FUNDING ...)."""
+
+    __tablename__ = "floor_deal_milestones"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sheet_row: Mapped[int] = mapped_column(nullable=False, index=True)
+    occurred_on: Mapped[date | None] = mapped_column(Date, index=True)
+    lead_name: Mapped[str | None] = mapped_column(String(512))
+    calendar_event_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    lead_uid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("master_log_entries.lead_uid", ondelete="SET NULL"), index=True
+    )
+    stage: Mapped[str | None] = mapped_column(String(48), index=True)
+    worked_by: Mapped[str | None] = mapped_column(String(256))
+    lead_source: Mapped[str | None] = mapped_column(String(256))
+    evidence: Mapped[str | None] = mapped_column(Text)
+    color: Mapped[str | None] = mapped_column(String(32))
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FloorLenderResponse(Base):
+    """One submission / offer / approval / decline from the 'Lender
+    Response' tab (added to the Sheet 12/21/26)."""
+
+    __tablename__ = "floor_lender_responses"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sheet_row: Mapped[int] = mapped_column(nullable=False, index=True)
+    occurred_on: Mapped[date | None] = mapped_column(Date, index=True)
+    lead_name: Mapped[str | None] = mapped_column(String(512))
+    calendar_event_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    lead_uid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("master_log_entries.lead_uid", ondelete="SET NULL"), index=True
+    )
+    stage: Mapped[str | None] = mapped_column(String(32), index=True)
+    lender: Mapped[str | None] = mapped_column(String(128))
+    amount: Mapped[str | None] = mapped_column(String(64))
+    factor: Mapped[str | None] = mapped_column(String(32))
+    term: Mapped[str | None] = mapped_column(String(64))
+    declined_by: Mapped[str | None] = mapped_column(String(32))
+    decline_reason: Mapped[str | None] = mapped_column(Text)
+    hours_to_respond: Mapped[str | None] = mapped_column(String(32))
+    chain: Mapped[str | None] = mapped_column(String(256))
+    note: Mapped[str | None] = mapped_column(Text)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BrainStepScore(Base):
+    """A per-lead prediction from one of the Brain's step models
+    (services/step_brain.py): pickup, conversation, docs. Like ShadowScore
+    it is logged on every refresh in both modes so shadow-era predictions
+    can be back-tested; `mode` is per step (each step model goes LIVE on
+    its own sample size and hold-out performance, not on the organic lead
+    count)."""
+
+    __tablename__ = "brain_step_scores"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    calendar_event_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    lead_uid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("master_log_entries.lead_uid", ondelete="CASCADE"), index=True
+    )
+    lead_name: Mapped[str | None] = mapped_column(String(512))
+    step: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    probability: Mapped[float] = mapped_column(Numeric(5, 4), nullable=False)
+    best_line: Mapped[str | None] = mapped_column(String(64))
+    best_hour: Mapped[str | None] = mapped_column(String(16))
+    reasons: Mapped[list | None] = mapped_column(JSONB)
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    training_set_size: Mapped[int] = mapped_column(nullable=False)
+    holdout_auc: Mapped[float | None] = mapped_column(Numeric(5, 4))
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

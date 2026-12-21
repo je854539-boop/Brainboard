@@ -405,6 +405,32 @@ class Settings(BaseSettings):
     sheet_continuous_pull_enabled: bool = False
     sheet_pull_interval_seconds: int = 86400  # 24 hours
 
+    # Floor ledger (services/floor_ledger.py) -- the Touch Log, Color Log,
+    # Deal History and Lender Response tabs the floor and the Brainboard
+    # sweeps keep. Mirrored read-only into Postgres so the step models in
+    # services/step_brain.py can learn from every dial / pickup / promise
+    # instead of only funded-vs-dead. Empty = fall back to
+    # google_master_log_sheet_id (today all of those tabs live in the same
+    # spreadsheet). Pulled on the same loop/interval as the Master Log.
+    floor_ledger_sheet_id: str = ""
+    floor_ledger_pull_enabled: bool = True
+    floor_touch_log_tab: str = "Touch Log"
+    floor_color_log_tab: str = "Color Log"
+    floor_deal_history_tab: str = "Deal History"
+    floor_lender_response_tab: str = "Lender Response"
+
+    # Step models (services/step_brain.py). Each step goes LIVE on its own
+    # evidence -- enough labelled examples AND a time-ordered hold-out AUC
+    # that beats a coin flip by a real margin -- instead of on the organic
+    # lead count the funded model waits for. Until then it scores in
+    # SHADOW like everything else.
+    step_brain_enabled: bool = True
+    step_pickup_min_examples: int = 300
+    step_conversation_min_examples: int = 200
+    step_docs_min_examples: int = 60
+    step_live_min_holdout_auc: float = 0.58
+    step_docs_window_days: int = 7
+
     # Silo lead-gen sweep (services/silo_leadgen.py::run_silo_leadgen) --
     # every signal/hunt mechanism built this session (USACE, CME, GDELT,
     # HigherGov, Apollo/Cobalt hunts) only ever ran when someone called

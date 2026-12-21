@@ -127,6 +127,25 @@ def _mode_for_lead(lead: MasterLogEntry, organic_mode: BrainMode, batch_modes: d
     return organic_mode
 
 
+def _ledger_aggregates(db: Session) -> dict:
+    """Per-calendar-event Touch Log aggregates; empty (all features fall
+    back to their priors) when the ledger mirror hasn't been pulled."""
+    try:
+        from app.services import floor_ledger, step_brain
+
+        touches = floor_ledger.load_touches(db)
+        if not touches:
+            return {}
+        return step_brain.ledger_lead_aggregates(
+            touches, floor_ledger.load_milestones(db), floor_ledger.load_color_moves(db),
+            get_settings().step_docs_window_days,
+        )
+    except Exception:  # noqa: BLE001 -- ledger is additive; never block the funded model
+        logger.exception("Ledger aggregates unavailable -- funded model runs without them")
+        db.rollback()
+        return {}
+
+
 def _lead_features(db: Session, leads: list[MasterLogEntry]) -> pd.DataFrame:
     activity_counts = dict(
         db.execute(
@@ -150,9 +169,20 @@ def _lead_features(db: Session, leads: list[MasterLogEntry]) -> pd.DataFrame:
         call_counts[lead_uid] = call_counts.get(lead_uid, 0) + 1
         call_sentiment_sums[lead_uid] = call_sentiment_sums.get(lead_uid, 0.0) + _call_signal(sentiment)
 
+    ledger = _ledger_aggregates(db)
+
     rows = []
     for lead in leads:
         row = {f: (float(getattr(lead, f)) if getattr(lead, f) is not None else 0.0) for f in NUMERIC_FEATURES}
+        # Floor ledger (Touch Log) history before the outcome -- see
+        # step_brain.ledger_lead_aggregates for the no-leakage cut-off.
+        agg = ledger.get(lead.calendar_event_id or "", {})
+        calls = agg.get("calls", 0)
+        promises = agg.get("promises", 0)
+        row["ledger_call_attempts"] = float(calls)
+        row["ledger_pickup_rate"] = (agg.get("pickups", 0) + 0.6) / (calls + 2.0)
+        row["ledger_docs_promises"] = float(promises)
+        row["ledger_promise_kept_rate"] = (agg.get("kept", 0) + 0.25) / (promises + 1.0)
         row["activity_count"] = float(activity_counts.get(lead.lead_uid, 0))
         analyzed_calls = call_counts.get(lead.lead_uid, 0)
         row["analyzed_call_count"] = float(analyzed_calls)
@@ -302,6 +332,10 @@ async def _refresh_loop() -> None:
             try:
                 scored = await asyncio.to_thread(refresh_shadow_scores, db)
                 logger.info("Brain shadow-score refresh complete: %d leads scored", scored)
+                from app.services import step_brain
+
+                steps = await asyncio.to_thread(step_brain.refresh_step_scores, db)
+                logger.info("Brain step-model refresh: %s", {k: v for k, v in steps.items() if k != "models"})
             finally:
                 db.close()
         except Exception:  # noqa: BLE001 -- one bad cycle must not kill the loop

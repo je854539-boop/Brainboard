@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from app.config import get_settings
 from app.database import SessionLocal
 from app.services.google import auth as google_auth
+from app.services import floor_ledger
 from app.services.google import calendar_sync, sheets_sync
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -76,5 +77,23 @@ def pull_silos():
     db = SessionLocal()
     try:
         return sheets_sync.sync_all_silos(db, google_auth.sheets_service(), settings.google_master_log_sheet_id)
+    finally:
+        db.close()
+
+
+@router.post("/ledger/pull")
+def pull_ledger():
+    """Mirror the floor ledger tabs (Touch Log, Color Log, Deal History,
+    Lender Response) into Postgres -- full replace per tab, read-only
+    against the Sheet. Feeds the Brain's step models
+    (services/step_brain.py). A tab that can't be read is reported under
+    "errors" and its mirror is left as it was."""
+    _require_google()
+    sheet_id = floor_ledger.ledger_sheet_id()
+    if not sheet_id:
+        raise HTTPException(status_code=404, detail="No ledger sheet id configured (FLOOR_LEDGER_SHEET_ID or GOOGLE_MASTER_LOG_SHEET_ID)")
+    db = SessionLocal()
+    try:
+        return floor_ledger.pull_floor_ledger(db, google_auth.sheets_service(), sheet_id)
     finally:
         db.close()

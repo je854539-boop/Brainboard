@@ -3,8 +3,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.orm import MasterLogEntry, ShadowScore
-from app.services import brain
+from app.models.orm import BrainStepScore, MasterLogEntry, ShadowScore
+from app.services import brain, step_brain
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
 
@@ -78,3 +78,44 @@ def brain_scores(limit: int = 100, db: Session = Depends(get_db)):
 def refresh_brain(db: Session = Depends(get_db)):
     scored = brain.refresh_shadow_scores(db)
     return {"scored": scored}
+
+
+@router.get("/steps")
+def brain_steps(step: str | None = None, limit: int = 200, db: Session = Depends(get_db)):
+    """Latest step-model scores (pickup / conversation / docs) from the
+    newest model version per step, best first, plus each model's hold-out
+    report. SHADOW rows are predictions only -- not recommendations."""
+    latest = {}
+    for s in step_brain.STEPS:
+        row = db.execute(
+            select(BrainStepScore.model_version).where(BrainStepScore.step == s)
+            .order_by(BrainStepScore.computed_at.desc()).limit(1)
+        ).first()
+        if row:
+            latest[s] = row[0]
+    q = select(BrainStepScore).where(BrainStepScore.model_version.in_(list(latest.values()) or [""]))
+    if step:
+        q = q.where(BrainStepScore.step == step)
+    rows = db.execute(q).scalars().all()
+    # docs: lowest chance first (those are the promises to chase); others best first
+    rows.sort(key=lambda r: float(r.probability) if r.step == "docs" else -float(r.probability))
+    return {
+        "models": step_brain.model_summary(),
+        "versions": latest,
+        "scores": [
+            {
+                "lead_name": r.lead_name, "calendar_event_id": r.calendar_event_id,
+                "lead_uid": str(r.lead_uid) if r.lead_uid else None, "step": r.step,
+                "probability": float(r.probability), "best_line": r.best_line, "best_hour": r.best_hour,
+                "reasons": r.reasons, "mode": r.mode, "training_set_size": r.training_set_size,
+                "holdout_auc": float(r.holdout_auc) if r.holdout_auc is not None else None,
+                "computed_at": r.computed_at.isoformat() if r.computed_at else None,
+            }
+            for r in rows[:limit]
+        ],
+    }
+
+
+@router.post("/steps/refresh")
+def refresh_brain_steps(db: Session = Depends(get_db)):
+    return step_brain.refresh_step_scores(db)
