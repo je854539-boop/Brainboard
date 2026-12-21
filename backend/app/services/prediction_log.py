@@ -6,9 +6,12 @@ accountable going forward:
 
 1. PICKS. Once per pick day the docs model scores every live lead
    (docs_model.forecast). The list the floor sees has `n` leads:
-     - PICK     the model's top n - k by 7-day chance
-     - EXPLORE  k drawn at random (seeded by the date, so the list is
-                stable all day) from everyone else
+     - PICK     the model's top n by 7-day chance (never reduced)
+     - EXPLORE  k = n x explore_frac MORE leads drawn at random (seeded by
+                the date, so the list is stable all day) from everyone
+                else, ADDED to the list -- the test costs the top picks
+                nothing; the extra calls replace the floor's own unranked
+                choices, which convert about like random ones
    Every scored lead is logged, picked or not (arm UNPICKED), with its
    probabilities and its PROPENSITY (the chance the picker put it on the
    list). That's what makes the scorecard honest: EXPLORE is a random
@@ -42,7 +45,7 @@ import random
 from app.services import docs_model, lead_timeline as lt
 
 DEFAULT_N = 20
-DEFAULT_EXPLORE_FRAC = 0.10
+DEFAULT_EXPLORE_FRAC = 0.20  # 20 top + 4 random; ~140 worked EXPLORE leads in ~7 weeks, then drop to ~0.05
 RESOLVE_AFTER_DAYS = 14
 
 
@@ -62,7 +65,7 @@ def choose_picks(scored: list[dict], pick_date: dt.date, n: int = DEFAULT_N,
     for i, r in enumerate(rows, 1):
         r["rank"] = i
     k = max(1, round(n * explore_frac)) if explore_frac > 0 and len(rows) > n else 0
-    top = rows[: max(0, n - k)]
+    top = rows[:n]  # EXPLORE is added on top, never taken out of the top n
     rest = rows[len(top):]
     seed = int(hashlib.sha1(f"brainboard-picks:{pick_date.isoformat()}".encode()).hexdigest()[:12], 16)
     explore_idx = set(random.Random(seed).sample(range(len(rest)), min(k, len(rest)))) if rest else set()
@@ -138,9 +141,9 @@ def scorecard(preds: list[dict]) -> dict:
         for lo, hi in bands for b in [[p for p in worked if lo <= float(p["p_7d"]) < hi]]
     ]
     # rough power (one-sided 95%, 80% power): EXPLORE worked leads needed to
-    # tell a 2x lift from none, with ~9 PICK leads per EXPLORE lead
+    # tell a 2x lift from none, with ~n/k (5 at 20%) PICK leads per EXPLORE lead
     base = ex["docs_7d_if_worked"] or 0.05
-    need = (math.ceil((1.645 + 0.84) ** 2 * ((1 - base) / base + 2 * (1 - 2 * base) / base / 9))
+    need = (math.ceil((1.645 + 0.84) ** 2 * ((1 - base) / base + 2 * (1 - 2 * base) / base / 5))
             if 0 < base < 0.5 else None)
     out["explore_worked_needed_for_2x_read"] = need
     out["explore_worked_so_far"] = ex["worked_1d"]
@@ -188,15 +191,18 @@ def make_picks(db, ledger: dict, pick_date: dt.date | None = None, n: int = DEFA
     else:
         dm, timelines = docs_model.get_model(ledger)
         scored = docs_model.forecast(dm, timelines, dt.datetime.combine(pick_date, dt.time.min))
+        uniq, seen_keys = [], set()
+        for r in scored:  # same lead filed twice (name match): keep the better-ranked one
+            if lead_key(r) not in seen_keys:
+                seen_keys.add(lead_key(r))
+                uniq.append(r)
         rows = []
-        for r in choose_picks(scored, pick_date, n, explore_frac):
+        for r in choose_picks(uniq, pick_date, n, explore_frac):
             rec = {"pick_date": pick_date, "lead_key": lead_key(r), "calendar_event_id": r.get("calendar_event_id"),
                    "lead_name": r.get("lead"), "color": r.get("color"), "model_version": dm.version,
                    "model_mode": dm.mode, "p_1d": r["p_1d"], "p_3d": r["p_3d"], "p_7d": r["p_7d"],
                    "p_14d": r["p_14d"], "rank": r["rank"], "arm": r["arm"], "propensity": r["propensity"],
                    "reasons": r.get("reasons")}
-            if any(x["lead_key"] == rec["lead_key"] for x in rows):
-                continue  # same lead filed twice (name match): keep the better-ranked one
             rows.append(rec)
             db.add(BrainPrediction(**rec))
         db.commit()
@@ -207,8 +213,8 @@ def make_picks(db, ledger: dict, pick_date: dt.date | None = None, n: int = DEFA
         "list": [_view({k: r.get(k) for k in ("rank", "arm", "lead_name", "calendar_event_id", "color",
                                                 "p_1d", "p_3d", "p_7d", "p_14d", "reasons")})
                  for r in sorted(on_list, key=lambda r: (r["arm"] != "PICK", r["rank"]))],
-        "how_to_use": "Work every lead on the list today, EXPLORE ones included -- they are the fair test. "
-                      "The list is fixed for the day.",
+        "how_to_use": "Work every lead on the list today. The random ones are the fair test; calling them "
+                      "like the rest is what makes the scorecard mean anything. The list is fixed for the day.",
     }
 
 

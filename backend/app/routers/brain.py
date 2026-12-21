@@ -264,8 +264,9 @@ def brain_words(window_days: int = 7, recent_days: int = 7, db: Session = Depend
 @router.post("/picks")
 def brain_make_picks(n: int = prediction_log.DEFAULT_N, explore_frac: float = prediction_log.DEFAULT_EXPLORE_FRAC,
                      pick_date: str | None = None, db: Session = Depends(get_db)):
-    """Today's docs list (phase 5): the model's top leads plus ~10% picked
-    at random from the rest (EXPLORE, the fair test). Every scored lead is
+    """Today's docs list (phase 5): the model's top `n` leads plus
+    n x explore_frac MORE picked at random from the rest (EXPLORE, the fair
+    test; default 20 + 4). Every scored lead is
     logged with its probabilities. Fixed for the day: calling again
     returns the same list."""
     day = dt.date.fromisoformat(pick_date) if pick_date else None
