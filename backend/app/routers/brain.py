@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.orm import BrainStepScore, MasterLogEntry, ShadowScore
-from app.services import brain, data_quality, docs_model, floor_ledger, lead_timeline, positions, step_brain, text_signals
+from app.services import (brain, data_quality, docs_model, floor_ledger, lead_timeline, positions,
+                          prediction_log, step_brain, text_signals)
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
 
@@ -258,3 +259,29 @@ def brain_words(window_days: int = 7, recent_days: int = 7, db: Session = Depend
         "promise_checks": text_signals.promise_checks(ledger["touches"], arrivals,
                                                       latest - dt.timedelta(days=recent_days)),
     }
+
+
+@router.post("/picks")
+def brain_make_picks(n: int = prediction_log.DEFAULT_N, explore_frac: float = prediction_log.DEFAULT_EXPLORE_FRAC,
+                     pick_date: str | None = None, db: Session = Depends(get_db)):
+    """Today's docs list (phase 5): the model's top leads plus ~10% picked
+    at random from the rest (EXPLORE, the fair test). Every scored lead is
+    logged with its probabilities. Fixed for the day: calling again
+    returns the same list."""
+    day = dt.date.fromisoformat(pick_date) if pick_date else None
+    return prediction_log.make_picks(db, floor_ledger.load_all(db), day, n, explore_frac)
+
+
+@router.post("/picks/resolve")
+def brain_resolve_picks(db: Session = Depends(get_db)):
+    """Fill outcomes (worked? docs within 7/14 days?) for logged picks
+    whose 14-day window is inside the ledger. Run after a ledger pull."""
+    return prediction_log.resolve(db, floor_ledger.load_all(db))
+
+
+@router.get("/picks/scorecard")
+def brain_picks_scorecard(db: Session = Depends(get_db)):
+    """Live accountability: follow rate, docs rate by arm among worked
+    leads, PICK vs EXPLORE lift with a 90% interval, calibration of the
+    logged 7-day probabilities, and how much more data a lift read needs."""
+    return prediction_log.scorecard_db(db)

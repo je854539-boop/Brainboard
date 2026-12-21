@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Text
+from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -937,3 +937,43 @@ class BrainStepScore(Base):
     training_set_size: Mapped[int] = mapped_column(nullable=False)
     holdout_auc: Mapped[float | None] = mapped_column(Numeric(5, 4))
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class BrainPrediction(Base):
+    """Phase 5 prediction log: every lead the docs model scored on a pick
+    day, frozen at the time, plus what happened after. Rows are never
+    rewritten except to fill the outcome columns once the outcome window
+    has passed in the ledger.
+
+    arm: PICK (model's top list), EXPLORE (random draw from everyone else,
+    so the model can be checked against chance), UNPICKED (scored, not on
+    the list). propensity = chance this lead was put on the list by the
+    picker, logged so the evaluation stays unbiased."""
+
+    __tablename__ = "brain_predictions"
+    __table_args__ = (UniqueConstraint("pick_date", "lead_key", name="uq_brain_predictions_day_lead"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    pick_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    lead_key: Mapped[str] = mapped_column(String(300), nullable=False, index=True)
+    calendar_event_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    lead_name: Mapped[str | None] = mapped_column(String(512))
+    color: Mapped[str | None] = mapped_column(String(32))
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    p_1d: Mapped[float] = mapped_column(Numeric(6, 4), nullable=False)
+    p_3d: Mapped[float] = mapped_column(Numeric(6, 4), nullable=False)
+    p_7d: Mapped[float] = mapped_column(Numeric(6, 4), nullable=False)
+    p_14d: Mapped[float] = mapped_column(Numeric(6, 4), nullable=False)
+    rank: Mapped[int] = mapped_column(nullable=False)
+    arm: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    propensity: Mapped[float] = mapped_column(Numeric(6, 4), nullable=False)
+    reasons: Mapped[list | None] = mapped_column(JSONB)
+    # outcome (filled by resolve once pick_date + 7 days is inside the ledger)
+    resolved_on: Mapped[date | None] = mapped_column(Date, index=True)
+    worked_1d: Mapped[bool | None] = mapped_column()          # a call on the pick day or the next
+    first_worked_on: Mapped[date | None] = mapped_column(Date)
+    docs_on: Mapped[date | None] = mapped_column(Date)
+    docs_7d: Mapped[bool | None] = mapped_column()
+    docs_14d: Mapped[bool | None] = mapped_column()
