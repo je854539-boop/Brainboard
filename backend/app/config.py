@@ -418,6 +418,8 @@ class Settings(BaseSettings):
     floor_color_log_tab: str = "Color Log"
     floor_deal_history_tab: str = "Deal History"
     floor_lender_response_tab: str = "Lender Response"
+    floor_said_vs_real_tab: str = "Said vs Real"
+    floor_statement_math_tab: str = "Statement Math"
 
     # Step models (services/step_brain.py). Each step goes LIVE on its own
     # evidence -- enough labelled examples AND a time-ordered hold-out AUC

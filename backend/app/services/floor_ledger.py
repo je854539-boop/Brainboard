@@ -32,9 +32,11 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.orm import (
+    FloorClaim,
     FloorColorMove,
     FloorDealMilestone,
     FloorLenderResponse,
+    FloorStatementMonth,
     FloorTouchEvent,
     MasterLogEntry,
 )
@@ -292,6 +294,88 @@ def parse_lender_row(row: list, sheet_row: int) -> dict | None:
     }
 
 
+def parse_number(value) -> float | None:
+    """'418571.3', '$1,200', '(5,096.12)', '-1722.28' -> float; text -> None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace("$", "").replace(",", "")
+    neg = text.startswith("(") and text.endswith(")")
+    text = text.strip("()")
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return -number if neg else number
+
+
+def parse_month(value) -> dt.date | None:
+    """'2026-07' / '7/2026' / a full date -> first of that month."""
+    text = str(value or "").strip()
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})", text) or None
+    if m:
+        return dt.date(int(m.group(1)), int(m.group(2)), 1)
+    m = re.fullmatch(r"(\d{1,2})/(\d{4})", text)
+    if m:
+        return dt.date(int(m.group(2)), int(m.group(1)), 1)
+    d = parse_date(value)
+    return d.replace(day=1) if d else None
+
+
+def parse_claim_row(row: list, sheet_row: int) -> dict | None:
+    """Said vs Real A-L: Date Said | Lead | Event ID | Claim Type | Merchant
+    Said | Said To | Real | Verified Date | Verified From | Gap | Verdict |
+    Source."""
+    if not row or not (_cell(row, 1) or _cell(row, 2)):
+        return None
+    claim_type = _cell(row, 3, 32)
+    verdict = _cell(row, 10, 32)
+    return {
+        "sheet_row": sheet_row,
+        "said_on": parse_date(_cell(row, 0)),
+        "lead_name": _cell(row, 1, 512),
+        "calendar_event_id": _cell(row, 2, 256),
+        "claim_type": claim_type.upper() if claim_type else None,
+        "merchant_said": _cell(row, 4),
+        "said_to": _cell(row, 5, 64),
+        "real": _cell(row, 6),
+        "verified_on": parse_date(_cell(row, 7)),
+        "verified_from": _cell(row, 8, 256),
+        "gap": _cell(row, 9),
+        "verdict": verdict.upper() if verdict else None,
+        "source": _cell(row, 11, 64),
+    }
+
+
+def parse_statement_row(row: list, sheet_row: int) -> dict | None:
+    """Statement Math A-P: Lead | Event ID | Drive Folder | Bank | Month |
+    Deposits | Revenue (ex-financing) | End Balance | Avg Balance | Low
+    Balance | Low Date | NSFs | Lender Debits | New Fundings | Flags |
+    Source / Read Date. The Drive folder link is not mirrored."""
+    if not row or not (_cell(row, 0) or _cell(row, 1)) or not _cell(row, 4):
+        return None
+    nsfs = parse_number(_cell(row, 11))
+    return {
+        "sheet_row": sheet_row,
+        "lead_name": _cell(row, 0, 512),
+        "calendar_event_id": _cell(row, 1, 256),
+        "bank": _cell(row, 3, 128),
+        "month": parse_month(_cell(row, 4)),
+        "deposits": parse_number(_cell(row, 5)),
+        "revenue": parse_number(_cell(row, 6)),
+        "end_balance": parse_number(_cell(row, 7)),
+        "avg_balance": parse_number(_cell(row, 8)),
+        "low_balance": parse_number(_cell(row, 9)),
+        "low_date": parse_date(_cell(row, 10)),
+        "nsfs": int(nsfs) if nsfs is not None else None,
+        "lender_debits": _cell(row, 12),
+        "new_fundings": _cell(row, 13),
+        "flags": _cell(row, 14),
+        "source": _cell(row, 15, 256),
+    }
+
+
 def parse_rows(rows: list[list], parser, first_sheet_row: int = 2) -> list[dict]:
     parsed = []
     for offset, row in enumerate(rows or []):
@@ -311,6 +395,8 @@ TABS = (
     ("floor_color_log_tab", "A2:K", parse_color_row, FloorColorMove, False),
     ("floor_deal_history_tab", "A2:H", parse_milestone_row, FloorDealMilestone, True),
     ("floor_lender_response_tab", "A2:N", parse_lender_row, FloorLenderResponse, True),
+    ("floor_said_vs_real_tab", "A2:L", parse_claim_row, FloorClaim, True),
+    ("floor_statement_math_tab", "A2:P", parse_statement_row, FloorStatementMonth, True),
 )
 
 
@@ -412,4 +498,25 @@ def load_milestones(db: Session) -> list[dict]:
 
 def load_color_moves(db: Session) -> list[dict]:
     rows = db.execute(select(FloorColorMove)).scalars().all()
-    return [{"seen_at": r.seen_at, "lead_name": r.lead_name, "stage": r.stage, "new_color": r.new_color} for r in rows]
+    return [
+        {"sheet_row": r.sheet_row, "seen_at": r.seen_at, "lead_name": r.lead_name, "old_color": r.old_color,
+         "new_color": r.new_color, "stage": r.stage, "reason": r.reason, "worked_by": r.worked_by}
+        for r in rows
+    ]
+
+
+def _plain(row, model) -> dict:
+    skip = {"id", "ingested_at"}
+    return {c.name: getattr(row, c.name) for c in model.__table__.columns if c.name not in skip}
+
+
+def load_all(db: Session) -> dict[str, list[dict]]:
+    """Every mirrored tab as plain dicts, for lead_timeline / data_quality."""
+    return {
+        "touches": load_touches(db),
+        "color_moves": load_color_moves(db),
+        "milestones": [_plain(r, FloorDealMilestone) for r in db.execute(select(FloorDealMilestone)).scalars()],
+        "lender_responses": [_plain(r, FloorLenderResponse) for r in db.execute(select(FloorLenderResponse)).scalars()],
+        "claims": [_plain(r, FloorClaim) for r in db.execute(select(FloorClaim)).scalars()],
+        "statements": [_plain(r, FloorStatementMonth) for r in db.execute(select(FloorStatementMonth)).scalars()],
+    }

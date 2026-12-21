@@ -856,6 +856,61 @@ class FloorLenderResponse(Base):
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class FloorClaim(Base):
+    """One merchant claim from the 'Said vs Real' tab: what he said (A-F),
+    what the statements showed (G-K, filled by the daily sweep)."""
+
+    __tablename__ = "floor_claims"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sheet_row: Mapped[int] = mapped_column(nullable=False, index=True)
+    said_on: Mapped[date | None] = mapped_column(Date, index=True)
+    lead_name: Mapped[str | None] = mapped_column(String(512))
+    calendar_event_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    lead_uid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("master_log_entries.lead_uid", ondelete="SET NULL"), index=True
+    )
+    claim_type: Mapped[str | None] = mapped_column(String(32), index=True)
+    merchant_said: Mapped[str | None] = mapped_column(Text)
+    said_to: Mapped[str | None] = mapped_column(String(64))
+    real: Mapped[str | None] = mapped_column(Text)
+    verified_on: Mapped[date | None] = mapped_column(Date)
+    verified_from: Mapped[str | None] = mapped_column(String(256))
+    gap: Mapped[str | None] = mapped_column(Text)
+    verdict: Mapped[str | None] = mapped_column(String(32), index=True)
+    source: Mapped[str | None] = mapped_column(String(64))
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FloorStatementMonth(Base):
+    """One merchant-account-month from the 'Statement Math' tab. Account
+    numbers are last-4 only on the Sheet by floor rule."""
+
+    __tablename__ = "floor_statement_months"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sheet_row: Mapped[int] = mapped_column(nullable=False, index=True)
+    lead_name: Mapped[str | None] = mapped_column(String(512))
+    calendar_event_id: Mapped[str | None] = mapped_column(String(256), index=True)
+    lead_uid: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("master_log_entries.lead_uid", ondelete="SET NULL"), index=True
+    )
+    bank: Mapped[str | None] = mapped_column(String(128))
+    month: Mapped[date | None] = mapped_column(Date, index=True)  # first of the month
+    deposits: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    revenue: Mapped[float | None] = mapped_column(Numeric(14, 2))  # ex-financing
+    end_balance: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    avg_balance: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    low_balance: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    low_date: Mapped[date | None] = mapped_column(Date)
+    nsfs: Mapped[int | None] = mapped_column()
+    lender_debits: Mapped[str | None] = mapped_column(Text)
+    new_fundings: Mapped[str | None] = mapped_column(Text)
+    flags: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str | None] = mapped_column(String(256))
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class BrainStepScore(Base):
     """A per-lead prediction from one of the Brain's step models
     (services/step_brain.py): pickup, conversation, docs. Like ShadowScore

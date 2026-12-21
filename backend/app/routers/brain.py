@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends
+import datetime as dt
+
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.orm import BrainStepScore, MasterLogEntry, ShadowScore
-from app.services import brain, step_brain
+from app.services import brain, data_quality, floor_ledger, lead_timeline, step_brain
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
 
@@ -120,3 +122,30 @@ def brain_steps(step: str | None = None, limit: int = 200, db: Session = Depends
 @router.post("/steps/refresh")
 def refresh_brain_steps(db: Session = Depends(get_db)):
     return step_brain.refresh_step_scores(db)
+
+
+@router.get("/data-quality")
+def brain_data_quality(recent_days: int = 30, db: Session = Depends(get_db)):
+    """Logging gaps in the mirrored ledger, worst first, with a 0-100
+    score. Run POST /api/sync/ledger/pull first for fresh numbers."""
+    return data_quality.report(floor_ledger.load_all(db), recent_days=recent_days)
+
+
+@router.get("/timeline/{calendar_event_id}")
+def brain_lead_timeline(calendar_event_id: str, as_of: str | None = None, db: Session = Depends(get_db)):
+    """One merchant's full history across every ledger tab, in time order,
+    plus the point-in-time state a model would see at `as_of`
+    (ISO date/datetime; default now)."""
+    timelines = lead_timeline.build_timelines(floor_ledger.load_all(db))
+    events = timelines.get(calendar_event_id)
+    if not events:
+        raise HTTPException(status_code=404, detail="no ledger events for that calendar event id")
+    cut = dt.datetime.fromisoformat(as_of) if as_of else None
+    shown = lead_timeline.snapshot(events, cut) if cut else events
+    return {
+        "calendar_event_id": calendar_event_id,
+        "lead_name": next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), None),
+        "as_of": cut.isoformat() if cut else None,
+        "state": lead_timeline.lead_state(events, cut),
+        "events": [lead_timeline.event_view(e) for e in shown],
+    }
