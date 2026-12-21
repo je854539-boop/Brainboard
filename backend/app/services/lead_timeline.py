@@ -29,6 +29,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from app.services import positions as positions_mod
+from app.services import text_signals
 
 DEAD_COLORS = {"tomato", "graphite"}
 DOCS_STAGES = {"DOCS_IN", "APP_IN"}
@@ -275,6 +276,8 @@ def lead_state(events: list[Event], as_of: dt.datetime | None = None) -> dict:
         "conversations_14d": sum(1 for e in convo_events if ref and (ref - e.at).days < 14),
         # phase 2: positions, burden, stacking, % paid -- from statements known before the cut
         "statement": positions_mod.statement_features(statements, ref.date()) if statements and ref else None,
+        # phase 4: what he said, tagged (merchant words + rep's note line), known before the cut
+        "text": text_signals.text_state(touches, ref),
     }
 
 

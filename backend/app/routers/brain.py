@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.orm import BrainStepScore, MasterLogEntry, ShadowScore
-from app.services import brain, data_quality, docs_model, floor_ledger, lead_timeline, positions, step_brain
+from app.services import brain, data_quality, docs_model, floor_ledger, lead_timeline, positions, step_brain, text_signals
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
 
@@ -237,4 +237,24 @@ def brain_docs_forecast(scope: str = "pre_docs", limit: int = 50, as_of: str | N
         "expected_docs_7d_all": round(sum(r["p_7d"] for r in rows), 2),
         "expected_docs_7d_top20": round(sum(r["p_7d"] for r in rows[:20]), 2),
         "leads": rows[:limit],
+    }
+
+
+@router.get("/words")
+def brain_words(window_days: int = 7, recent_days: int = 7, db: Session = Depends(get_db)):
+    """What merchants say, as signal (phase 4). `report`: for conversations
+    carrying each word category (specific time, "tomorrow", vague later,
+    hostile, docs words...), how often docs landed within `window_days`
+    vs the floor rate. `promise_checks`: the last `recent_days` of
+    conversations read FIRM / SOFT / COLD, with how each read has
+    historically turned out. A reader: it never judges the merchant in
+    notes and never contacts anyone."""
+    ledger = floor_ledger.load_all(db)
+    timelines = lead_timeline.build_timelines(ledger)
+    arrivals = {k: docs_model._arrivals(ev) for k, ev in timelines.items()}
+    latest = max((t["occurred_on"] for t in ledger["touches"] if t.get("occurred_on")), default=dt.date.today())
+    return {
+        "report": text_signals.word_report(ledger["touches"], arrivals, window_days),
+        "promise_checks": text_signals.promise_checks(ledger["touches"], arrivals,
+                                                      latest - dt.timedelta(days=recent_days)),
     }

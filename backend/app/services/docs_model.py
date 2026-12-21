@@ -138,9 +138,27 @@ def simple_features(state: dict, priors: dict) -> dict:
     return f
 
 
+TEXT_TAGS = ("SPECIFIC_TIME", "TOMORROW", "VAGUE_LATER", "SEND_ACTION", "DOCS_WORDS", "ALREADY_HAS",
+             "HOSTILE", "BUSY", "NOT_INTERESTED", "NEED_STATED")
+
+
+def text_features(state: dict, priors: dict) -> dict:
+    """simple + what he said (phase 4): tags on his LAST conversation and
+    whether each showed up in the last 14 days (counts capped at 1 so a
+    chatty lead doesn't dominate)."""
+    f = simple_features(state, priors)
+    tx = state.get("text") or {}
+    last = set(tx.get("tags_last") or [])
+    recent = tx.get("tags_14d") or {}
+    for tag in TEXT_TAGS:
+        f[f"said_last={tag}"] = 1.0 if tag in last else 0.0
+        f[f"said_14d={tag}"] = 1.0 if recent.get(tag) else 0.0
+    return f
+
+
 # name -> (feature function, L2 strength C). Both are refit and scored
 # every time; the better one out of sample is the champion.
-FEATURE_SETS = {"simple": (simple_features, 1.0), "full": (features, 0.05)}
+FEATURE_SETS = {"simple": (simple_features, 1.0), "text": (text_features, 0.3), "full": (features, 0.05)}
 
 
 def _arrivals(events: list[lt.Event]) -> list[dt.date]:
@@ -287,6 +305,8 @@ class DocsModel:
 
 
 _READABLE = {
+    **{f"said_last={t}": f"last call he said: {t.lower().replace('_', ' ')}" for t in TEXT_TAGS},
+    **{f"said_14d={t}": f"said in last 2 weeks: {t.lower().replace('_', ' ')}" for t in TEXT_TAGS},
     "promised_ever": "has promised docs before",
     "first_call_day": "brand-new lead (first call)", "calls_7d_log": "called a lot this week",
     "conversations_14d_log": "talked in the last 2 weeks", "days_since_convo_log": "long since a real conversation",
