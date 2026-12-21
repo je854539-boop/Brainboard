@@ -101,6 +101,7 @@ def brain_steps(step: str | None = None, limit: int = 200, db: Session = Depends
     rows.sort(key=lambda r: float(r.probability) if r.step == "docs" else -float(r.probability))
     return {
         "models": step_brain.model_summary(),
+        "angles": step_brain._last_angle_report,
         "versions": latest,
         "scores": [
             {

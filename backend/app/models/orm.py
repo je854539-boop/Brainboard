@@ -785,6 +785,7 @@ class FloorTouchEvent(Base):
     color_at_time: Mapped[str | None] = mapped_column(String(32))
     evidence: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str | None] = mapped_column(String(64))
+    angle: Mapped[str | None] = mapped_column(String(96))  # col R, "PRIMARY / SECOND" (floor_ledger.ANGLES)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

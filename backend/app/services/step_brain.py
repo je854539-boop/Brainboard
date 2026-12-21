@@ -47,6 +47,7 @@ logger = logging.getLogger("brainboard.step_brain")
 MODEL_FAMILY = "step-logreg-v1"
 
 PICKUP_RESULTS = {"CONTACT", "HANGUP", "DOCS_PROMISED", "DOCS_IN"}
+CONVERSATION_RESULTS = {"CONTACT", "DOCS_PROMISED", "DOCS_IN"}
 NO_PICKUP_RESULTS = {"NA", "VM", "AI_SCREENER", "RANG_NO_PICKUP", "BAD_NUMBER"}
 CALL_RESULTS = PICKUP_RESULTS | NO_PICKUP_RESULTS
 DOCS_ARRIVED_STAGES = {"DOCS_IN", "APP_IN"}
@@ -563,6 +564,60 @@ def model_summary(models: dict[str, StepModel] | None = None) -> dict:
     }
 
 
+ANGLE_MIN_FOR_READ = 20  # below this an angle's rate is shown but flagged "thin"
+_last_angle_report: dict = {}
+
+
+def angle_report(touches: list[dict], milestones: list[dict], color_moves: list[dict],
+                 window_days: int = 7) -> dict:
+    """Which pitch angle gets docs. One row per tagged conversation
+    (Touch Log column R / 'Angle:' note tag, CONTACT / DOCS_PROMISED /
+    DOCS_IN), labelled 1 when docs arrived for that lead within
+    `window_days` of the call. Leads that already had docs before the call
+    are left out so an old file doesn't credit today's angle. A
+    descriptive read, not a fitted model: angles are chosen by the rep, so
+    differences mix the pitch with the kind of merchant it was used on."""
+    arrivals = docs_arrivals(touches, milestones, color_moves)
+    seen: set[tuple] = set()
+    per: dict[str, dict] = defaultdict(lambda: {"calls": 0, "docs": 0, "primary_calls": 0, "primary_docs": 0,
+                                                "by_voice": Counter()})
+    tagged = 0
+    for t in dedupe_touches(touches):
+        angle, day = t.get("angle"), t.get("occurred_on")
+        if not angle or not day or t.get("result") not in CONVERSATION_RESULTS:
+            continue
+        key = lead_key(t)
+        if (key, day, angle) in seen:  # CONTACT + DOCS_PROMISED rows for one call
+            continue
+        seen.add((key, day, angle))
+        dates = arrivals.get(key, [])
+        if any(d < day for d in dates):
+            continue
+        tagged += 1
+        got = _arrived_within(dates, day, window_days) is not None
+        codes = [c.strip() for c in angle.split("/") if c.strip()]
+        for i, code in enumerate(codes):
+            row = per[code]
+            row["calls"] += 1
+            row["docs"] += got
+            if i == 0:
+                row["primary_calls"] += 1
+                row["primary_docs"] += got
+            row["by_voice"][_norm(t.get("voice"))] += 1
+    angles = []
+    for code, r in per.items():
+        angles.append({
+            "angle": code, "calls": r["calls"], "docs_within_window": r["docs"],
+            "docs_rate": round(r["docs"] / r["calls"], 3) if r["calls"] else None,
+            "primary_calls": r["primary_calls"], "primary_docs": r["primary_docs"],
+            "voices": dict(r["by_voice"].most_common(5)),
+            "read": "ok" if r["calls"] >= ANGLE_MIN_FOR_READ else "thin",
+        })
+    angles.sort(key=lambda a: (a["read"] != "ok", -(a["docs_rate"] or 0), -a["calls"]))
+    return {"tagged_conversations": tagged, "window_days": window_days,
+            "min_calls_for_read": ANGLE_MIN_FOR_READ, "angles": angles}
+
+
 def _holdout_auc(m: StepModel) -> float | None:
     auc = m.holdout.get("auc_timed_only", m.holdout.get("auc"))
     return round(auc, 4) if auc is not None else None
@@ -579,7 +634,7 @@ def refresh_step_scores(db, as_of: dt.date | None = None) -> dict:
     from app.models.orm import BrainStepScore
     from app.services import floor_ledger
 
-    global _last_models
+    global _last_models, _last_angle_report
     settings = get_settings()
     if not settings.step_brain_enabled:
         return {"skipped": "step_brain_enabled is false"}
@@ -608,7 +663,9 @@ def refresh_step_scores(db, as_of: dt.date | None = None) -> dict:
         db.rollback()
         raise
     _last_models = models
-    return {"scored": len(scores), "models": model_summary(models)}
+    _last_angle_report = angle_report(touches, milestones, floor_ledger.load_color_moves(db),
+                                      settings.step_docs_window_days)
+    return {"scored": len(scores), "models": model_summary(models), "angles": _last_angle_report}
 
 
 def ledger_lead_aggregates(touches: list[dict], milestones: list[dict], color_moves: list[dict], window_days: int = 7) -> dict[str, dict]:

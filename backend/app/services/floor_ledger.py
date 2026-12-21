@@ -160,9 +160,53 @@ def _cell(row: list, index: int, limit: int | None = None) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+# Pitch-angle vocabulary (Floor Rule "ANGLE TAG", 2026-12-21). Column R
+# holds "PRIMARY / SECOND / THIRD"; notes may also end with "Angle: X".
+ANGLES = (
+    "SPECIFICS", "BUYOUT", "TERM_EXTEND", "STACK", "STATEMENTS_FIRST", "YEAR_END",
+    "NUMBER_FIRST", "INDUSTRY", "HELOC", "CALLOUT", "TIMING_DRIP", "CALLBACK",
+)
+ANGLE_ALIASES = {
+    "PAYOFF": "BUYOUT", "CONSOLIDATE": "BUYOUT", "CONSOLIDATION": "BUYOUT", "REFI": "TERM_EXTEND",
+    "EXTEND": "TERM_EXTEND", "LONGER_TERM": "TERM_EXTEND", "ADD_ON": "STACK", "ADDON": "STACK",
+    "NO_APP": "STATEMENTS_FIRST", "STATEMENTS": "STATEMENTS_FIRST", "Q1": "YEAR_END",
+    "BIG_NUMBER": "NUMBER_FIRST", "SECTION_179": "INDUSTRY", "TAX": "INDUSTRY",
+    "PROPERTY": "HELOC", "COLLATERAL": "HELOC", "PLACATER": "CALLOUT", "DRIP": "TIMING_DRIP",
+}
+_ANGLE_IN_NOTE = re.compile(r"angle\s*[:=-]\s*([A-Za-z_ /,+-]+)", re.I)
+
+
+def parse_angles(value: str | None) -> list[str]:
+    """'TERM_EXTEND / buyout, year end' -> ['TERM_EXTEND', 'BUYOUT', 'YEAR_END'].
+    Unknown words are dropped (max 3, primary first, no repeats)."""
+    if not value:
+        return []
+    out: list[str] = []
+    for part in re.split(r"[/,+]", value):
+        code = re.sub(r"[\s-]+", "_", part.strip().upper())
+        code = ANGLE_ALIASES.get(code, code)
+        if code in ANGLES and code not in out:
+            out.append(code)
+    return out[:3]
+
+
+def touch_angle(column_r: str | None, *notes: str | None) -> str | None:
+    """Column R wins; otherwise an 'Angle: X' tag at the end of a note."""
+    found = parse_angles(column_r)
+    if not found:
+        for note in notes:
+            m = _ANGLE_IN_NOTE.search(note or "")
+            if m:
+                found = parse_angles(m.group(1))
+                if found:
+                    break
+    return " / ".join(found) if found else None
+
+
 def parse_touch_row(row: list, sheet_row: int) -> dict | None:
-    """Touch Log A-O. P (Promise Kept) and Q (Days to Docs) are Sheet
-    formulas derived from the other tabs -- recomputed here, not read."""
+    """Touch Log A-R. P (Promise Kept) and Q (Days to Docs) are Sheet
+    formulas derived from the other tabs -- recomputed here, not read.
+    R is the pitch angle (see ANGLES)."""
     if not row or not any(str(c).strip() for c in row[:9]):
         return None
     return {
@@ -182,6 +226,7 @@ def parse_touch_row(row: list, sheet_row: int) -> dict | None:
         "color_at_time": _cell(row, 12, 32),
         "evidence": _cell(row, 13),
         "source": _cell(row, 14, 64),
+        "angle": touch_angle(_cell(row, 17), _cell(row, 13), _cell(row, 10)),
     }
 
 
@@ -262,7 +307,7 @@ def parse_rows(rows: list[list], parser, first_sheet_row: int = 2) -> list[dict]
 
 TABS = (
     # (settings attr for tab name, range suffix, parser, model, links lead by event id)
-    ("floor_touch_log_tab", "A2:O", parse_touch_row, FloorTouchEvent, True),
+    ("floor_touch_log_tab", "A2:R", parse_touch_row, FloorTouchEvent, True),
     ("floor_color_log_tab", "A2:K", parse_color_row, FloorColorMove, False),
     ("floor_deal_history_tab", "A2:H", parse_milestone_row, FloorDealMilestone, True),
     ("floor_lender_response_tab", "A2:N", parse_lender_row, FloorLenderResponse, True),
@@ -347,7 +392,8 @@ def pull_floor_ledger(db: Session, service, sheet_id: str | None = None) -> dict
 
 _TOUCH_FIELDS = (
     "sheet_row", "occurred_on", "occurred_time", "lead_name", "calendar_event_id", "lead_uid",
-    "voice", "line", "alias", "channel", "result", "color_at_time", "promise_due",
+    "voice", "line", "alias", "channel", "result", "color_at_time", "promise_due", "angle",
+    "handoff_chain",
 )
 
 
