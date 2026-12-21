@@ -58,6 +58,14 @@ _PHONE = re.compile(r"\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}")
 _PREFIX = re.compile(r"^(follow ?up|f/u|new lead)\s*:\s*", re.I)
 
 
+_LIVE_SOURCES = ("sync", "daily backfill", "scan", "per jose", "seb request")
+
+
+def _live_source(source: str | None) -> bool:
+    src = (source or "").lower()
+    return any(k in src for k in _LIVE_SOURCES)
+
+
 def _norm_name(name: str | None) -> str:
     """'FOLLOW UP: Quinta Services LLC (580) 651-9295 | x' -> 'quinta services llc'."""
     text = _PREFIX.sub("", (name or "").strip())
@@ -187,6 +195,13 @@ def lead_state(events: list[Event], as_of: dt.datetime | None = None) -> dict:
     )
     colors = [e for e in seen if e.kind == "color"]
     last_color = (colors[-1].data.get("new_color") or "") if colors else None
+    # Touch Log column M is the event color when the row was written. Only
+    # rows written live carry the color AT THE TIME; "backfill" rows were
+    # written weeks later with the then-current color, which would leak.
+    live_colors = [e for e in seen if e.kind == "touch" and e.data.get("color_at_time")
+                   and _live_source(e.data.get("source"))]
+    if live_colors and (not colors or live_colors[-1].at > colors[-1].at):
+        last_color = live_colors[-1].data.get("color_at_time")
     claims = [e for e in seen if e.kind == "claim"]
     verdicts = [v for v in (_claim_verdict_known(e, as_of) for e in claims) if v]
     false_n = sum(v in FALSE_VERDICTS for v in verdicts) + 0.5 * sum(v in HALF_VERDICTS for v in verdicts)
@@ -199,6 +214,8 @@ def lead_state(events: list[Event], as_of: dt.datetime | None = None) -> dict:
     voices = sorted({(t.get("voice") or "").strip() for t in touches if t.get("voice")})
     angles = [t.get("angle") for t in convos if t.get("angle")]
     first = seen[0].at if seen else None
+    convo_events = [e for e in seen if e.kind == "touch" and e.data.get("result") in CONVERSATION]
+    call_events = [e for e in seen if e.kind == "touch" and e.data.get("result") in CALLS]
     last_touch = max((e.at for e in seen if e.kind == "touch"), default=None)
     ref = as_of if as_of != dt.datetime.max else (seen[-1].at if seen else None)
 
@@ -252,6 +269,10 @@ def lead_state(events: list[Event], as_of: dt.datetime | None = None) -> dict:
         "offers": sum((r.get("stage") or "") in ("OFFER", "APPROVED") for r in lender),
         "declines": sum((r.get("stage") or "") == "DECLINED" for r in lender),
         "angles": angles,
+        "last_result": call_events[-1].data.get("result") if call_events else None,
+        "days_since_last_conversation": (ref - convo_events[-1].at).days if convo_events and ref else None,
+        "calls_7d": sum(1 for e in call_events if ref and (ref - e.at).days < 7),
+        "conversations_14d": sum(1 for e in convo_events if ref and (ref - e.at).days < 14),
         # phase 2: positions, burden, stacking, % paid -- from statements known before the cut
         "statement": positions_mod.statement_features(statements, ref.date()) if statements and ref else None,
     }

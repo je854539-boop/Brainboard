@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.orm import BrainStepScore, MasterLogEntry, ShadowScore
-from app.services import brain, data_quality, floor_ledger, lead_timeline, positions, step_brain
+from app.services import brain, data_quality, docs_model, floor_ledger, lead_timeline, positions, step_brain
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
 
@@ -207,3 +207,34 @@ def brain_renewal_calendar(ahead_days: int = 60, behind_days: int = 30, db: Sess
         ) if hit)
     return positions.renewal_calendar(by_lead, names, ahead_days=ahead_days, behind_days=behind_days,
                                       exclude=exclude, lead_tags=tags)
+
+
+@router.get("/docs-model")
+def brain_docs_model(db: Session = Depends(get_db)):
+    """The time-to-docs model's honest report card: champion feature set,
+    rolling weekly out-of-sample AUC / Brier skill / reliability for the
+    7-day window, the floor's color+promise rule as benchmark, challengers,
+    LIVE/SHADOW and the top drivers. Refit at most hourly."""
+    dm, _ = docs_model.get_model(floor_ledger.load_all(db))
+    return {"version": dm.version, "mode": dm.mode, "snapshots": dm.n_snapshots,
+            "docs_within_7d_examples": dm.positives_7d, "metrics": dm.metrics}
+
+
+@router.get("/docs-forecast")
+def brain_docs_forecast(scope: str = "pre_docs", limit: int = 50, as_of: str | None = None,
+                        db: Session = Depends(get_db)):
+    """Who is likely to send docs in 1 / 3 / 7 / 14 days, from what is
+    known now (or at `as_of`). Ranked by the 7-day chance, with the top
+    reasons. A reader, not an underwriter: no offers, no approvals."""
+    dm, timelines = docs_model.get_model(floor_ledger.load_all(db))
+    cut = dt.datetime.fromisoformat(as_of) if as_of else dt.datetime.now()
+    rows = docs_model.forecast(dm, timelines, cut, scope=scope)
+    return {
+        "as_of": cut.isoformat(), "version": dm.version, "mode": dm.mode, "scope": scope,
+        "note": "p_* is the chance docs land within N days IF the lead is worked today (the model "
+                "learned from call days); it is not a reason to skip a promised callback.",
+        "leads_scored": len(rows),
+        "expected_docs_7d_all": round(sum(r["p_7d"] for r in rows), 2),
+        "expected_docs_7d_top20": round(sum(r["p_7d"] for r in rows[:20]), 2),
+        "leads": rows[:limit],
+    }

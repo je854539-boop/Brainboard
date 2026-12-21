@@ -479,7 +479,7 @@ def pull_floor_ledger(db: Session, service, sheet_id: str | None = None) -> dict
 _TOUCH_FIELDS = (
     "sheet_row", "occurred_on", "occurred_time", "lead_name", "calendar_event_id", "lead_uid",
     "voice", "line", "alias", "channel", "result", "color_at_time", "promise_due", "angle",
-    "handoff_chain",
+    "handoff_chain", "source",
 )
 
 
