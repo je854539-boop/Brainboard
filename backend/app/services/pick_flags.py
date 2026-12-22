@@ -12,9 +12,9 @@ leads and the 31 recorded calls):
   SAID DATE    a date given on the call ("January", "after New Year", "when
                the balance is lower"): 0 of 8 sent before that date. Touch
                BEFORE the date (the floor's 12/28 habit), don't chase.
-  FRESH $      re-funded within 14 days: 2 of 2 finished cases broke
-               (Caulfield, Quinta). Fresh money also = the fastest senders.
-               Ask month-to-date and check for a same-day stack.
+  FRESH $      re-funded within 14 days: Caulfield went BK; Quinta bounced
+               once, caught up and stayed current. A watch, not a verdict:
+               ask month-to-date and check for a same-day stack.
   SBA          "I want an SBA" with statements in hand: 5 of 5 already
                carried MCA/fintech debt or overdrafts. Read the statements.
   ASK/REAL     asks over ~1.5x real monthly revenue broke or were declined;
