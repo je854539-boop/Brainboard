@@ -74,3 +74,4 @@ These are the floor's rules, as Jose taught them. When a rule changes, change it
 - Before adding a new lens, ask whether it puts a file in front of a lender. The
   bottleneck is the floor following the brain, not more views.
 - Data meaning: `docs/data_dictionary.md`. How the pod works a lead: `docs/floor_playbook.md`.
+  How the whole desk runs (roles, rhythm, notes, dialers, sources, loop, scorecard, risks): `docs/operating_plan.md`.
