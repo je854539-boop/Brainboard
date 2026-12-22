@@ -1,3 +1,19 @@
 {$DOMAIN} {
-	reverse_proxy api:8000
+	# Machine-to-machine paths stay open; each checks its own secret/signature
+	# (Apps Script webhook secret, SignalWire signing key). Health check is open.
+	@open path /webhooks/* /api/dialer/webhooks/* /healthz
+	handle @open {
+		reverse_proxy api:8000
+	}
+
+	# Everything else (dashboard, brain, API) needs a login.
+	# BASIC_AUTH_USER / BASIC_AUTH_HASH come from .env on the server. Make the
+	# hash with:  docker run --rm caddy:2-alpine caddy hash-password
+	# Never put the plain password in .env or the repo.
+	handle {
+		basic_auth {
+			{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+		}
+		reverse_proxy api:8000
+	}
 }
