@@ -43,6 +43,7 @@ or git). Check the server's settings for what is actually subscribed.
 |---|---|---|
 | UCC batch silo | Bulk UCC-lien list: ingest, dedupe, Hot/Medium/Cold, FMCSA enrichment | `ucc_batch.py`, `telemetry/ucc_filings.py` |
 | MCA history batch silo | Purchased list of businesses with current MCA history, tiered | `mca_history_batch.py` |
+| Attack order (cold lists) | Ranks a purchased list A-D by fit, reach, positions (UCC) and why-now triggers; skips our book | `batch_attack.py`, `scripts/batch_attack.py` |
 | Silo lead-gen sweep | Runs the macro telemetry adapters, derives candidates for the dialer | `silo_leadgen.py` |
 | Industry classifier | Free keyword industry tagging for batch rows | `industry_classifier.py` |
 | Entity matching | Company-name matching (Interzoid, with fallback) | `entity_matching.py` |
