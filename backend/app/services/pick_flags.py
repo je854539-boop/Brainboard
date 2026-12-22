@@ -21,6 +21,15 @@ leads and the 31 recorded calls):
                under ~0.7x funded and stayed healthy.
   PLACATER     3+ promises matured, none kept.
   AFTER 5PM    most pickups after 5PM (4 of the 10 recorded senders).
+  TIER A/B/C/D statement tier (bp merchant_tiers 12/22, 52 docs-in files):
+               A prime/credit line (bank-style lenders, no daily debits, <10 NSF):
+                 64% moved; sends right after a draw; shops elsewhere -> be first.
+               B weekly mid-market: 20% moved, 12 of 20 stalled on one rep;
+                 sends when cash gets tight -> ask month-to-date.
+               C daily street stacker (2+ daily, 25+ NSF, 8+ positions or fundings <3 wks apart):
+                 27% moved; new money ~monthly; sends when a daily drops off.
+               D no MCA on statements: 1 of 6 moved.
+               Only shown when the lead has Statement Math rows.
   SINGLE VOICE docs are in, nothing after (no offer/close), and only one rep has
                worked it. Statement sim 12/22: stalled files averaged 1 voice and
                ~1 text; files that moved had 2 voices, ~4.6 texts, ~2.9 second-phone
@@ -201,7 +210,13 @@ def flags_for(events: list[lt.Event] | None, day: dt.date) -> list[str]:
     if len(hours) >= 2 and sum(h >= 17 for h in hours) / len(hours) > 0.5:
         out.append("AFTER 5PM: most pickups were after 5")
 
-    # 9. single voice on a docs-in file that hasn't moved
+    # 9. statement tier
+    if statements:
+        t = statement_tier(statements, day)
+        if t:
+            out.append(t)
+
+    # 10. single voice on a docs-in file that hasn't moved
     if last_docs is not None and (cut - last_docs).days <= SINGLE_VOICE_DAYS:
         moved = any(e.kind == "milestone" and e.data.get("stage") in MOVED_STAGES for e in seen)
         if not moved:
@@ -216,6 +231,45 @@ def flags_for(events: list[lt.Event] | None, day: dt.date) -> list[str]:
                 out.append(f"SINGLE VOICE: docs in {(cut - last_docs).days}d, only {who} on it, {texts} texts"
                            " - add a second voice / phone / text")
     return out
+
+
+PRIME_LENDERS = re.compile(r"ondeck|on deck|headway|fundation|intuit|webbank|revenued|rapid|kapitus|fundbox|"
+                           r"trupath|newtek|bluevine|paypal|square|quantum|amex|shopify|stripe|parafin|bank loan|insbank|truist|"
+                           r"lightstream|citizens|bankwell|sba|credit union", re.I)
+_TIER_NOTE = {
+    "A": "TIER A prime/credit line: sends right after a draw and shops - be first",
+    "B": "TIER B weekly mid-market: sends when cash gets tight - ask month-to-date",
+    "C": "TIER C daily stacker: new money ~monthly - time it to a daily dropping off",
+    "D": "TIER D no MCA on statements: lowest yield (1 of 6 moved)",
+}
+
+
+def statement_tier(statements: list[dict], day: dt.date) -> str | None:
+    """A/B/C/D from the lead's statements: lender type, debit frequency,
+    funding cadence and NSFs. None when there are no usable statement months."""
+    feats = positions_mod.statement_features(statements, day)
+    if not feats.get("statement_months"):
+        return None
+    pos = positions_mod.build_positions(statements, day)
+    active = [p for p in pos if p["active"]]
+    daily = sum(1 for p in active if p.get("freq") == "daily")
+    nsf = feats.get("nsfs_total") or 0
+    names = [p.get("lender") or "" for p in pos]
+    prime = sum(1 for n in names if PRIME_LENDERS.search(n))
+    lumps = sorted(dt.date.fromisoformat(f["on"]) for p in pos if p["kind"] != "LOC"
+                   for f in p["fundings"] if f.get("on") and f.get("dated"))
+    gaps = [(b - a).days for a, b in zip(lumps, lumps[1:]) if (b - a).days > 0]
+    fast = len(lumps) >= 3 and gaps and sorted(gaps)[len(gaps) // 2] < 21
+    if names and prime / len(names) >= 0.5 and daily == 0 and nsf < 10:
+        tier = "A"
+    elif not pos:
+        tier = "D"
+    elif daily >= 2 or fast or nsf >= 25 or len(active) >= 8:
+        tier = "C"
+    else:
+        tier = "B"
+    detail = f" ({len(active)} active, {daily} daily, {nsf} NSF)"
+    return _TIER_NOTE[tier] + detail
 
 
 def flags_text(events: list[lt.Event] | None, day: dt.date) -> str:
