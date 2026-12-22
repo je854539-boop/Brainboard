@@ -1,0 +1,148 @@
+"""Brain Picks without the server: run the docs model on a sheet export and
+write the day's list to the 'Brain Picks' tab (the routine does the writing;
+this script only reads files and prints rows).
+
+  pick     score every live lead as of the start of --date, choose the list
+           (top 20 + 4 random, prediction_log.choose_picks) and print the
+           rows to append to 'Brain Picks' A:U.
+  resolve  read the existing 'Brain Picks' rows (--picks) and, for every
+           unresolved row whose pick date is 14+ days inside the ledger,
+           print the P:U cells to fill (worked within a day? docs in 7 / 14?).
+
+Inputs are the tab exports as the Sheets connector saves them ({"values":
+[...]} or a bare list), header row included or not:
+
+  python scripts/brain_picks_sheet.py pick --date 2026-12-22 \
+      --touch tl.json --color cl.json --deal dh.json --lender lr.json \
+      --claims svr.json --statements sm.json --out picks.json
+
+Never contacts anyone; it only ranks and grades.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from app.services import docs_model as dm  # noqa: E402
+from app.services import floor_ledger as fl  # noqa: E402
+from app.services import lead_timeline as lt  # noqa: E402
+from app.services import prediction_log as pl  # noqa: E402
+
+HEADER = ["Pick Date", "Rank", "Arm", "Lead", "Event ID", "Color", "P 1d", "P 3d", "P 7d", "P 14d",
+          "Propensity", "Reasons", "Model", "Mode", "Days Since Touch",
+          "Worked 1d", "First Worked", "Docs On", "Docs 7d", "Docs 14d", "Resolved On"]
+OUTCOME_COL = "P"  # Worked 1d .. Resolved On = P:U
+
+
+def _rows(path: str | None) -> list[list]:
+    if not path:
+        return []
+    data = json.load(open(path))
+    vals = data.get("values", []) if isinstance(data, dict) else data
+    if vals and str(vals[0][0]).strip().lower() in ("date", "lead", "date seen (et)", "pick date"):
+        vals = vals[1:]
+    return vals
+
+
+def load_ledger(a) -> dict:
+    return {
+        "touches": fl.parse_rows(_rows(a.touch), fl.parse_touch_row),
+        "color_moves": fl.parse_rows(_rows(a.color), fl.parse_color_row),
+        "milestones": fl.parse_rows(_rows(a.deal), fl.parse_milestone_row),
+        "lender_responses": fl.parse_rows(_rows(a.lender), fl.parse_lender_row),
+        "claims": fl.parse_rows(_rows(a.claims), fl.parse_claim_row),
+        "statements": fl.parse_rows(_rows(a.statements), fl.parse_statement_row),
+    }
+
+
+def _yn(v):
+    return "" if v is None else ("Y" if v else "N")
+
+
+def cmd_pick(a) -> dict:
+    day = dt.date.fromisoformat(a.date)
+    ledger = load_ledger(a)
+    tl = lt.build_timelines(ledger)
+    data_end = max(t["occurred_on"] for t in ledger["touches"] if t.get("occurred_on"))
+    train_end = min(data_end, day - dt.timedelta(days=1))
+    model, _snaps = dm.fit(tl, train_end)
+    scored = dm.forecast(model, tl, dt.datetime.combine(day, dt.time.min))
+    uniq, seen = [], set()
+    for r in scored:  # same merchant filed twice (two events / name-only rows): keep the better one
+        name = " ".join(str(r.get("lead") or "").lower().split())
+        if pl.lead_key(r) in seen or name in seen:
+            continue
+        seen.update({pl.lead_key(r), name})
+        uniq.append(r)
+    chosen = pl.choose_picks(uniq, day, a.n, a.explore_frac)
+    on_list = [r for r in chosen if r["arm"] in ("PICK", "EXPLORE")]
+    rows = [[day.isoformat(), r["rank"], r["arm"], r["lead"], r.get("calendar_event_id") or "",
+             r.get("color") or "", r["p_1d"], r["p_3d"], r["p_7d"], r["p_14d"], r["propensity"],
+             "; ".join(r.get("reasons") or []), model.version, f"{model.mode} / {r.get('ranker', 'model')}",
+             r.get("days_since_last_touch", "")] for r in on_list]
+    m = model.metrics.get("oof_7d", {})
+    return {
+        "pick_date": day.isoformat(), "data_end": str(data_end), "leads_scored": len(uniq),
+        "model": {"version": model.version, "mode": model.mode, "auc": m.get("auc"),
+                  "brier_skill": m.get("brier_skill"), "docs_7d_examples": model.positives_7d,
+                  "benchmark_auc": model.metrics.get("benchmark_color_plus_promise_auc"),
+                  "ranker": model.metrics.get("ranker")},
+        "rule_table": model.rule,
+        "expected_docs_7d_if_all_worked": round(sum(r["p_7d"] for r in on_list), 2),
+        "header": HEADER, "rows": rows,
+    }
+
+
+def cmd_resolve(a) -> dict:
+    ledger = load_ledger(a)
+    tl = lt.build_timelines(ledger)
+    data_end = max(t["occurred_on"] for t in ledger["touches"] if t.get("occurred_on"))
+    data = json.load(open(a.picks))
+    vals = data.get("values", []) if isinstance(data, dict) else data
+    first_row = a.first_row
+    if vals and str(vals[0][0]).strip().lower() == "pick date":
+        vals, first_row = vals[1:], first_row + 1
+    updates = []
+    for i, row in enumerate(vals):
+        if len(row) > 20 and row[20]:
+            continue  # already resolved
+        try:
+            day = dt.date.fromisoformat(str(row[0])[:10])
+        except ValueError:
+            continue
+        if day + dt.timedelta(days=pl.RESOLVE_AFTER_DAYS) > data_end:
+            continue
+        key = row[4] if len(row) > 4 and row[4] else "name:" + str(row[3]).strip().lower()
+        o = pl.resolve_outcome(tl.get(key), day)
+        updates.append({"range": f"'Brain Picks'!{OUTCOME_COL}{first_row + i}:U{first_row + i}",
+                        "values": [[_yn(o["worked_1d"]), str(o["first_worked_on"] or ""),
+                                    str(o["docs_on"] or ""), _yn(o["docs_7d"]), _yn(o["docs_14d"]),
+                                    str(data_end)]]})
+    return {"data_end": str(data_end), "resolved": len(updates), "updates": updates}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["pick", "resolve"])
+    ap.add_argument("--date", default=dt.date.today().isoformat())
+    for t in ("touch", "color", "deal", "lender", "claims", "statements", "picks"):
+        ap.add_argument(f"--{t}")
+    ap.add_argument("--first-row", type=int, default=1, help="sheet row of the first --picks row")
+    ap.add_argument("--n", type=int, default=pl.DEFAULT_N)
+    ap.add_argument("--explore-frac", type=float, default=pl.DEFAULT_EXPLORE_FRAC)
+    ap.add_argument("--out")
+    a = ap.parse_args()
+    out = cmd_pick(a) if a.mode == "pick" else cmd_resolve(a)
+    text = json.dumps(out, indent=1, default=str)
+    if a.out:
+        open(a.out, "w").write(text)
+    print(text if not a.out else json.dumps({k: v for k, v in out.items() if k not in ("rows", "updates")}, default=str))
+
+
+if __name__ == "__main__":
+    main()

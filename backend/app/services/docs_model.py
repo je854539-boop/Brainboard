@@ -258,6 +258,9 @@ class DocsModel:
     n_snapshots: int = 0
     positives_7d: int = 0
     feature_set: str = "full"
+    # Fallback ranker used while the model is in SHADOW: the floor's own
+    # rule (_heuristic) with docs rates measured per rule score.
+    rule: dict | None = None
 
     def feats(self, state: dict) -> dict:
         return FEATURE_SETS[self.feature_set][0](state, self.priors)
@@ -408,6 +411,46 @@ def _scores(p: np.ndarray, y: np.ndarray, base: np.ndarray | float) -> dict:
     }
 
 
+RULE_PRIOR_WEIGHT = 20  # shrink thin rule groups toward the overall rate
+
+
+def rule_table(snaps: list[Snapshot], data_end: dt.date) -> dict:
+    """Docs rate within each horizon for every value of the floor's rule
+    (_heuristic), recency-weighted like the model, shrunk toward the
+    overall rate so a group of five leads can't claim 40%."""
+    w_all = _weights(snaps, data_end)
+    table: dict = {"overall": {}, "by_score": {}}
+    for h, b in HORIZONS.items():
+        tot = pos = 0.0
+        groups: dict[float, list[float]] = {}
+        for s, w in zip(snaps, w_all):
+            y = _label(s, b)
+            if y is None:
+                continue
+            k = round(_heuristic(s.state), 2)
+            g = groups.setdefault(k, [0.0, 0.0, 0])
+            g[0] += w * y
+            g[1] += w
+            g[2] += 1
+            pos += w * y
+            tot += w
+        base = pos / tot if tot else 0.0
+        table["overall"][h] = round(base, 4)
+        for k, (gp, gt, n) in groups.items():
+            rate = (gp + RULE_PRIOR_WEIGHT * base) / (gt + RULE_PRIOR_WEIGHT)
+            table["by_score"].setdefault(k, {})[h] = round(rate, 4)
+            table["by_score"][k]["n"] = max(table["by_score"][k].get("n", 0), n)
+    return table
+
+
+def _rule_reason(state: dict) -> list[str]:
+    color = (state.get("last_color") or "no color").lower()
+    out = [f"floor rule: color {color}"]
+    if state.get("docs_promised"):
+        out.append("+ has promised docs")
+    return out
+
+
 def _heuristic(state: dict) -> float:
     """The floor's rule of thumb, as a benchmark the model must beat:
     stage color, plus an open promise."""
@@ -510,6 +553,8 @@ def fit(timelines: dict[str, list[lt.Event]], data_end: dt.date) -> tuple[DocsMo
     pos7 = int(sum(_label(s, hb) or 0 for s in snaps))
     dm = DocsModel(vec_all, model_all, calibrator, priors_all, metrics, "LIVE" if live else "SHADOW",
                    f"{MODEL_FAMILY}-{champ}-{sig}", len(snaps), pos7, champ)
+    dm.rule = rule_table(snaps, data_end)
+    dm.metrics["ranker"] = "model" if live else "floor rule (model in SHADOW)"
     if model_all is not None:
         coef = dict(zip(vec_all.feature_names_, model_all.coef_[0]))
         dm.metrics["top_drivers"] = [
@@ -545,19 +590,30 @@ def forecast(dm: DocsModel, timelines: dict[str, list[lt.Event]], as_of: dt.date
         if scope == "pre_docs" and color not in PRE_DOCS_COLORS:
             continue
         name = next((e.data.get("lead_name") for e in reversed(events) if e.data.get("lead_name")), key)
+        rule_score = round(_heuristic(state), 2)
+        rule_reasons = _rule_reason(state)
         f = dm.feats(state)
         feats.append(f)
         rows.append({"calendar_event_id": None if key.startswith("name:") else key, "lead": name,
                      "color": state.get("last_color"), "days_since_last_touch": state.get("days_since_last_touch"),
                      "open_promises": (state.get("docs_promised") or 0) - (state.get("promises_matured") or 0),
                      "has_statements": bool(state.get("statement")),
-                     "stage_group": "pre_docs" if color in PRE_DOCS_COLORS else "file_open", "_f": f})
+                     "stage_group": "pre_docs" if color in PRE_DOCS_COLORS else "file_open", "_f": f,
+                     "_rule": (rule_score, rule_reasons)})
     if not rows:
         return []
-    cum = dm.cumulative(feats)
-    for r, c in zip(rows, cum):
-        r.update({f"p_{h}": round(float(c[b]), 4) for h, b in HORIZONS.items()})
-        r["reasons"] = dm.reasons(r.pop("_f"), 3)
+    use_rule = dm.mode != "LIVE" and dm.rule is not None
+    cum = None if use_rule else dm.cumulative(feats)
+    for i, r in enumerate(rows):
+        f = r.pop("_f")
+        score, why = r.pop("_rule")
+        if use_rule:
+            rates = dm.rule["by_score"].get(score) or dm.rule["overall"]
+            r.update({f"p_{h}": rates.get(h, dm.rule["overall"][h]) for h in HORIZONS})
+            r["reasons"], r["ranker"] = why, "floor rule"
+        else:
+            r.update({f"p_{h}": round(float(cum[i][b]), 4) for h, b in HORIZONS.items()})
+            r["reasons"], r["ranker"] = dm.reasons(f, 3), "model"
     rows.sort(key=lambda r: -r["p_7d"])
     return rows
 
