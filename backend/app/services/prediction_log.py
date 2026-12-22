@@ -41,6 +41,7 @@ import datetime as dt
 import hashlib
 import math
 import random
+import re
 
 from app.services import docs_model, lead_timeline as lt
 
@@ -55,6 +56,50 @@ RESOLVE_AFTER_DAYS = 14
 
 def lead_key(row: dict) -> str:
     return row.get("calendar_event_id") or "name:" + (row.get("lead") or "").strip().lower()
+
+
+MAX_IDLE_DAYS = 30  # untouched longer than this = not today's list (the floor has moved on)
+_NAME_NOISE = re.compile(r"^(follow ?up:|\(no (business name|title)\))\s*", re.I)
+_SUFFIX = re.compile(r"\b(llc|l\.l\.c|inc|incorporated|corp|corporation|co|company|ltd|pllc|lp)\b\.?", re.I)
+
+
+def name_key(name: str | None) -> str:
+    """Normalize a merchant name so the same shop filed twice collapses:
+    drop 'FOLLOW UP:' / '(no title)', phone numbers, DBA tails, LLC/INC,
+    punctuation and case."""
+    t = _NAME_NOISE.sub("", str(name or "").strip())
+    t = re.sub(r"\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}", " ", t)  # phone numbers
+    t = re.split(r"\bdba\b", t, flags=re.I)[0] if re.search(r"\bdba\b", t, re.I) and len(t.split()) > 3 else t
+    t = _SUFFIX.sub(" ", t.lower())
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", t).split())
+
+
+def clean_candidates(scored: list[dict], as_of: dt.date, max_idle: int = MAX_IDLE_DAYS) -> tuple[list[dict], dict]:
+    """Make the list something a broker trusts before anything is picked:
+      * stale:    not touched in more than `max_idle` days
+      * snoozed:  latest Color Log move set a revisit date still in the future
+      * duplicate: same merchant under two events / names (keeps the better-ranked)
+    `scored` must already be sorted best-first. Returns (kept, counts)."""
+    kept, seen = [], set()
+    dropped = {"stale": 0, "snoozed": 0, "duplicate": 0}
+    for r in scored:
+        idle = r.get("days_since_last_touch")
+        if idle is not None and idle > max_idle:
+            dropped["stale"] += 1
+            continue
+        rv = r.get("revisit_on")
+        if rv and str(rv)[:10] > as_of.isoformat():
+            dropped["snoozed"] += 1
+            continue
+        keys = {lead_key(r)}
+        if (nk := name_key(r.get("lead"))):
+            keys.add("n:" + nk)
+        if keys & seen:
+            dropped["duplicate"] += 1
+            continue
+        seen |= keys
+        kept.append(r)
+    return kept, dropped
 
 
 def choose_picks(scored: list[dict], pick_date: dt.date, n: int = DEFAULT_N,
@@ -214,11 +259,7 @@ def make_picks(db, ledger: dict, pick_date: dt.date | None = None, n: int = DEFA
     else:
         dm, timelines = docs_model.get_model(ledger)
         scored = docs_model.forecast(dm, timelines, dt.datetime.combine(pick_date, dt.time.min))
-        uniq, seen_keys = [], set()
-        for r in scored:  # same lead filed twice (name match): keep the better-ranked one
-            if lead_key(r) not in seen_keys:
-                seen_keys.add(lead_key(r))
-                uniq.append(r)
+        uniq, _dropped = clean_candidates(scored, pick_date)
         rows = []
         for r in choose_picks(uniq, pick_date, n, explore_frac):
             rec = {"pick_date": pick_date, "lead_key": lead_key(r), "calendar_event_id": r.get("calendar_event_id"),

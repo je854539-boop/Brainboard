@@ -803,6 +803,7 @@ class FloorColorMove(Base):
     new_color: Mapped[str | None] = mapped_column(String(32))
     stage: Mapped[str | None] = mapped_column(String(128))
     reason: Mapped[str | None] = mapped_column(Text)
+    revisit_on: Mapped[date | None] = mapped_column(Date)
     worked_by: Mapped[str | None] = mapped_column(String(256))
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

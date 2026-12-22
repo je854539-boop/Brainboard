@@ -55,6 +55,7 @@ from app.services import lead_timeline as lt
 logger = logging.getLogger("brainboard.docs_model")
 
 MODEL_FAMILY = "docs-hazard-v1"
+BLEND_WEIGHTS_DEFAULT = 0.0
 BUCKETS = ((0, 1), (2, 3), (4, 7), (8, 14))  # days after the cut, inclusive
 HORIZONS = {"1d": 0, "3d": 1, "7d": 2, "14d": 3}  # -> last bucket index
 MAX_DAYS = BUCKETS[-1][1]
@@ -261,6 +262,8 @@ class DocsModel:
     # Fallback ranker used while the model is in SHADOW: the floor's own
     # rule (_heuristic) with docs rates measured per rule score.
     rule: dict | None = None
+    blend_level: str = "off"
+    blend_weight: float = BLEND_WEIGHTS_DEFAULT
 
     def feats(self, state: dict) -> dict:
         return FEATURE_SETS[self.feature_set][0](state, self.priors)
@@ -458,6 +461,106 @@ def _heuristic(state: dict) -> float:
     return color.get((state.get("last_color") or "").lower(), .2) + .2 * bool(state.get("docs_promised"))
 
 
+def _within_auc(y: np.ndarray, p: np.ndarray, group: np.ndarray) -> float | None:
+    """AUC counted only between leads the floor rule scores the SAME: does
+    the model order leads correctly inside a rule tie? Pairs pooled over
+    groups (each group weighted by its positive x negative pairs)."""
+    num = den = 0.0
+    for g in np.unique(group):
+        m = group == g
+        npos, nneg = int(y[m].sum()), int(m.sum() - y[m].sum())
+        if npos and nneg:
+            num += _auc(y[m], p[m]) * npos * nneg
+            den += npos * nneg
+    return num / den if den else None
+
+
+BOOTSTRAP_REPS = 400
+
+
+def _bootstrap(y: np.ndarray, p: np.ndarray, rule: np.ndarray, reps: int = BOOTSTRAP_REPS) -> dict:
+    """90% intervals (resampling the out-of-fold rows) for the model's AUC,
+    the model-minus-rule AUC gap and the within-rule-tie AUC. With ~70
+    docs events these intervals are wide; that is the point of showing
+    them."""
+    rng = np.random.default_rng(7)
+    auc_m, gap, within = [], [], []
+    n = len(y)
+    for _ in range(reps):
+        i = rng.integers(0, n, n)
+        a, r, w = _auc(y[i], p[i]), _auc(y[i], rule[i]), _within_auc(y[i], p[i], rule[i])
+        if a is not None and r is not None:
+            auc_m.append(a)
+            gap.append(a - r)
+        if w is not None:
+            within.append(w)
+
+    def ci(v):
+        return [round(float(np.percentile(v, 5)), 4), round(float(np.percentile(v, 95)), 4)] if v else None
+    w_pt = _within_auc(y, p, rule)
+    return {"auc_ci90": ci(auc_m), "gap_vs_rule_ci90": ci(gap),
+            "within_rule_auc": round(w_pt, 4) if w_pt is not None else None, "within_rule_auc_ci90": ci(within),
+            "reps": reps}
+
+
+# --- Guardrails -------------------------------------------------------------
+# The model only takes over from the floor rule when it wins CLEARLY:
+#   * Brier skill > 0 (its probabilities beat the base rate), and
+#   * it beat the rule's AUC in each of the last PROMOTE_STREAK scored weeks, and
+#   * the 90% interval on (model AUC - rule AUC) sits above zero.
+# Feature sets: the simplest set is the incumbent; a richer set replaces
+# it only if it passes the same test and the incumbent doesn't. Most weeks
+# the honest answer is "keep the rule" -- one good week moves nothing.
+PROMOTE_STREAK = 3
+INCUMBENT_SET = "simple"
+
+
+def _promotion(m: dict) -> dict:
+    ev = m.get("oof_7d") or {}
+    unc = m.get("uncertainty") or {}
+    recent = [f for f in m.get("folds", []) if f.get("auc") is not None and f.get("rule_auc") is not None]
+    recent = recent[-PROMOTE_STREAK:]
+    streak = len(recent) == PROMOTE_STREAK and all(f["auc"] > f["rule_auc"] for f in recent)
+    gap = unc.get("gap_vs_rule_ci90")
+    checks = {
+        "brier_skill_positive": (ev.get("brier_skill") or 0) > 0,
+        f"beat_rule_last_{PROMOTE_STREAK}_weeks": streak,
+        "gap_vs_rule_ci_above_zero": bool(gap and gap[0] > 0),
+        "enough_docs_events": ev.get("positives", 0) >= LIVE_MIN_POSITIVES // 2,
+    }
+    return {"eligible": all(checks.values()), "checks": checks,
+            "weeks": [{"week_of": f["week_of"], "model": f["auc"], "rule": f["rule_auc"]} for f in recent]}
+
+
+# Blend: the rule sets the level; the model may nudge leads up/down
+# (log-odds shift relative to the other leads in the same rule group) with
+# a weight earned from within-tie skill out of sample.
+BLEND_WEIGHTS = {"model_live": 1.0, "proven": 0.75, "leaning": 0.4, "tiebreak": 0.1, "off": 0.0}
+# "off": inside a rule tie the model orders leads no better than a coin flip
+# (within-tie AUC <= 0.5). Then it doesn't touch the list at all and ties are
+# shuffled at random by choose_picks -- which also keeps the test fair.
+
+
+def _blend_level(m: dict, live: bool) -> tuple[str, float, dict]:
+    unc = m.get("uncertainty") or {}
+    folds = [f["within_rule_auc"] for f in m.get("folds", []) if f.get("within_rule_auc") is not None]
+    wins = sum(w > 0.5 for w in folds)
+    need = math.ceil(len(folds) * 2 / 3) if folds else 1
+    pt, ci = unc.get("within_rule_auc"), unc.get("within_rule_auc_ci90")
+    if live:
+        level = "model_live"
+    elif ci and ci[0] > 0.5 and wins >= need:
+        level = "proven"
+    elif pt and pt > 0.55 and wins >= need:
+        level = "leaning"
+    elif pt and pt > 0.5:
+        level = "tiebreak"
+    else:
+        level = "off"
+    ev = {"within_rule_auc": pt, "ci90": ci, "weeks_won": wins, "weeks": len(folds), "weeks_needed": need}
+    return level, BLEND_WEIGHTS[level], ev
+
+
 def _evaluate(snaps: list[Snapshot], data_end: dt.date, feature_set: str) -> tuple[dict, object | None]:
     """Rolling-origin evaluation of one feature set.
 
@@ -496,8 +599,12 @@ def _evaluate(snaps: list[Snapshot], data_end: dt.date, feature_set: str) -> tup
         tr_lab = [_label(s, hb) for s in train if _label(s, hb) is not None]
         base = float(np.mean(tr_lab)) if tr_lab else 0.05
         ys = [_label(s, hb) for s in test]
+        ya, ha = np.array(ys), np.array([_heuristic(s.state) for s in test])
+        fa, fr, fw = _auc(ya, raw), _auc(ya, ha), _within_auc(ya, raw, ha)
         metrics["folds"].append({"week_of": start.isoformat(), "n": len(test), "docs": int(sum(ys)),
-                                 "auc": (round(a, 3) if (a := _auc(np.array(ys), raw)) is not None else None)})
+                                 "auc": round(fa, 3) if fa is not None else None,
+                                 "rule_auc": round(fr, 3) if fr is not None else None,
+                                 "within_rule_auc": round(fw, 3) if fw is not None else None})
         for s, r, c, y in zip(test, raw, calp, ys):
             oof.append((k, float(r), float(c), y, _heuristic(s.state), base, cal is not None))
     calibrator = None
@@ -508,6 +615,7 @@ def _evaluate(snaps: list[Snapshot], data_end: dt.date, feature_set: str) -> tup
         metrics["oof_7d"] = _scores(raw, y, base)
         heur = np.array([o[4] for o in oof])
         metrics["benchmark_color_plus_promise_auc"] = (round(a, 4) if (a := _auc(y, heur)) is not None else None)
+        metrics["uncertainty"] = _bootstrap(y, raw, heur)
         sel = np.array([o[6] for o in oof])
         if sel.sum() >= 50:
             cal_s = _scores(np.array([o[2] for o in oof])[sel], y[sel], base[sel])
@@ -534,27 +642,36 @@ def fit(timelines: dict[str, list[lt.Event]], data_end: dt.date) -> tuple[DocsMo
     hb = HORIZONS["7d"]
     sig = hashlib.sha1(f"{len(snaps)}:{data_end}".encode()).hexdigest()[:8]
     results = {name: _evaluate(snaps, data_end, name) for name in FEATURE_SETS}
-    champ = max(results, key=lambda n: _rank(results[n][0]))
+    promo = {n: _promotion(r[0]) for n, r in results.items()}
+    champ = INCUMBENT_SET if INCUMBENT_SET in results else next(iter(results))
+    if not promo[champ]["eligible"]:
+        eligible = [n for n in results if promo[n]["eligible"]]
+        if eligible:
+            champ = max(eligible, key=lambda n: _rank(results[n][0]))
     m_eval, calibrator = results[champ]
     priors_all = priors_from(snaps)
     vec_all, model_all = _fit(snaps, priors_all, data_end, champ)
     ev = m_eval.get("oof_7d") or {}
-    bench = m_eval.get("benchmark_color_plus_promise_auc") or 0
-    live = (model_all is not None and (ev.get("auc") or 0) >= max(LIVE_MIN_AUC, bench)
-            and (ev.get("brier_skill") or 0) > 0 and ev.get("positives", 0) >= LIVE_MIN_POSITIVES // 2)
+    live = model_all is not None and promo[champ]["eligible"] and (ev.get("auc") or 0) >= LIVE_MIN_AUC
     metrics = {
         "data_end": data_end.isoformat(), "snapshots": len(snaps), "half_life_days": HALF_LIFE_DAYS,
         "champion": champ, **m_eval,
         "challengers": {n: {"oof_7d_auc": (r[0].get("oof_7d") or {}).get("auc"),
                             "oof_7d_brier_skill": (r[0].get("oof_7d") or {}).get("brier_skill"),
                             "folds": r[0].get("folds")} for n, r in results.items() if n != champ},
-        "live_rule": f"oof AUC >= max({LIVE_MIN_AUC}, color+promise benchmark) and Brier skill > 0",
+        "live_rule": (f"Brier skill > 0, beat the floor rule in each of the last {PROMOTE_STREAK} weeks, "
+                      f"90% interval on (model AUC - rule AUC) above 0, AUC >= {LIVE_MIN_AUC}"),
+        "promotion": promo[champ],
+        "challenger_promotion": {n: promo[n]["eligible"] for n in results if n != champ},
     }
     pos7 = int(sum(_label(s, hb) or 0 for s in snaps))
     dm = DocsModel(vec_all, model_all, calibrator, priors_all, metrics, "LIVE" if live else "SHADOW",
                    f"{MODEL_FAMILY}-{champ}-{sig}", len(snaps), pos7, champ)
     dm.rule = rule_table(snaps, data_end)
-    dm.metrics["ranker"] = "model" if live else "floor rule (model in SHADOW)"
+    level, weight, blend_ev = _blend_level(m_eval, live)
+    dm.blend_level, dm.blend_weight = level, weight
+    dm.metrics["blend"] = {"level": level, "weight": weight, **blend_ev}
+    dm.metrics["ranker"] = "model" if live else f"floor rule + brain nudge ({level}, w={weight})"
     if model_all is not None:
         coef = dict(zip(vec_all.feature_names_, model_all.coef_[0]))
         dm.metrics["top_drivers"] = [
@@ -562,6 +679,42 @@ def fit(timelines: dict[str, list[lt.Event]], data_end: dt.date) -> tuple[DocsMo
             for k, v in sorted(coef.items(), key=lambda kv: -abs(kv[1])) if not k.startswith("bucket=")
         ][:12]
     return dm, snaps
+
+
+def _logit(p):
+    p = np.clip(np.asarray(p, dtype=float), 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p))
+
+
+def _sigmoid(z):
+    return 1 / (1 + np.exp(-np.asarray(z, dtype=float)))
+
+
+_COLOR_WORDS = {"graphite": "lost before", "tangerine": "owes docs", "banana": "on the drip",
+                "default": "no stage color yet", "": "no stage color yet", "sage": "docs in",
+                "flamingo": "submitted", "lavender": "offer out", "grape": "contract out"}
+NUDGE_SHOWN = 0.15  # log-odds; smaller nudges only break ties and aren't worth a word
+
+
+def plain_reason(state: dict, nudge: float, model_why: list[str], live: bool = False) -> str:
+    """One line a broker can read in two seconds: what the floor rule sees,
+    plus what moved the brain (only when it moved the lead noticeably)."""
+    color = (state.get("last_color") or "").lower()
+    parts = []
+    if state.get("docs_promised") and not state.get("docs_ever"):
+        parts.append("promised docs, never sent")
+    elif state.get("docs_promised"):
+        parts.append("has promised docs before")
+    word = _COLOR_WORDS.get(color, color)
+    if color == "graphite":
+        word += " (revisit date passed)" if state.get("revisit_on") else " (no revisit date set)"
+    parts.append(word)
+    if model_why and (live or abs(nudge) >= NUDGE_SHOWN):
+        sign = "+" if (nudge >= 0 or live) else "-"
+        why = next((m[2:] for m in model_why if m.startswith(sign)), None)
+        if why:
+            parts.append(("brain: " if live else ("brain up: " if sign == "+" else "brain down: ")) + why)
+    return "; ".join(parts)
 
 
 PRE_DOCS_COLORS = {"default", "tangerine", "banana", "graphite", "unknown", ""}
@@ -596,6 +749,7 @@ def forecast(dm: DocsModel, timelines: dict[str, list[lt.Event]], as_of: dt.date
         feats.append(f)
         rows.append({"calendar_event_id": None if key.startswith("name:") else key, "lead": name,
                      "color": state.get("last_color"), "days_since_last_touch": state.get("days_since_last_touch"),
+                     "revisit_on": state.get("revisit_on"), "_state": state,
                      "open_promises": (state.get("docs_promised") or 0) - (state.get("promises_matured") or 0),
                      "has_statements": bool(state.get("statement")),
                      "stage_group": "pre_docs" if color in PRE_DOCS_COLORS else "file_open", "_f": f,
@@ -603,18 +757,38 @@ def forecast(dm: DocsModel, timelines: dict[str, list[lt.Event]], as_of: dt.date
     if not rows:
         return []
     use_rule = dm.mode != "LIVE" and dm.rule is not None
-    cum = None if use_rule else dm.cumulative(feats)
+    cum = dm.cumulative(feats) if dm.model is not None else None
+    w = dm.blend_weight if use_rule else 1.0
+    # model log-odds relative to the other scored leads in the same rule group
+    rel = np.zeros((len(rows), len(HORIZONS)))
+    if use_rule and cum is not None:
+        lo = _logit(cum)
+        groups: dict[float, list[int]] = {}
+        for i, r in enumerate(rows):
+            groups.setdefault(r["_rule"][0], []).append(i)
+        for idx in groups.values():
+            rel[idx] = lo[idx] - lo[idx].mean(axis=0)
     for i, r in enumerate(rows):
-        f = r.pop("_f")
-        score, why = r.pop("_rule")
+        f, state = r.pop("_f"), r.pop("_state")
+        score, _why = r.pop("_rule")
+        model_why = dm.reasons(f, 3) if cum is not None else []
         if use_rule:
             rates = dm.rule["by_score"].get(score) or dm.rule["overall"]
-            r.update({f"p_{h}": rates.get(h, dm.rule["overall"][h]) for h in HORIZONS})
-            r["reasons"], r["ranker"] = why, "floor rule"
+            base = np.array([rates.get(h, dm.rule["overall"][h]) for h in HORIZONS])
+            p = _sigmoid(_logit(base) + w * rel[i])
+            nudge = float(w * rel[i][HORIZONS["7d"]])
+            r["ranker"] = "rule+brain"
+            r["rule_p_7d"] = float(base[HORIZONS["7d"]])
         else:
-            r.update({f"p_{h}": round(float(cum[i][b]), 4) for h, b in HORIZONS.items()})
-            r["reasons"], r["ranker"] = dm.reasons(f, 3), "model"
-    rows.sort(key=lambda r: -r["p_7d"])
+            p = cum[i]
+            nudge = 0.0
+            r["ranker"] = "model"
+        r.update({f"p_{h}": round(float(p[b]), 4) for h, b in HORIZONS.items()})
+        r["_sort"] = float(p[HORIZONS["7d"]])
+        r["nudge"] = round(nudge, 3)
+        r["reason"] = plain_reason(state, nudge, model_why, live=not use_rule)
+        r["reasons"] = [r["reason"]]
+    rows.sort(key=lambda r: -r.pop("_sort"))
     return rows
 
 

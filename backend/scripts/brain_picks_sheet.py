@@ -60,6 +60,14 @@ def load_ledger(a) -> dict:
     }
 
 
+def _mode_label(model, r) -> str:
+    if r.get("ranker") == "model":
+        return f"{model.mode} / model"
+    if model.blend_level == "off":
+        return f"{model.mode} / floor rule (brain off)"
+    return f"{model.mode} / floor rule + brain {model.blend_level} (nudge {r.get('nudge', 0):+.2f})"
+
+
 def _yn(v):
     return "" if v is None else ("Y" if v else "N")
 
@@ -72,26 +80,26 @@ def cmd_pick(a) -> dict:
     train_end = min(data_end, day - dt.timedelta(days=1))
     model, _snaps = dm.fit(tl, train_end)
     scored = dm.forecast(model, tl, dt.datetime.combine(day, dt.time.min))
-    uniq, seen = [], set()
-    for r in scored:  # same merchant filed twice (two events / name-only rows): keep the better one
-        name = " ".join(str(r.get("lead") or "").lower().split())
-        if pl.lead_key(r) in seen or name in seen:
-            continue
-        seen.update({pl.lead_key(r), name})
-        uniq.append(r)
+    uniq, dropped = pl.clean_candidates(scored, day, a.max_idle)
     chosen = pl.choose_picks(uniq, day, a.n, a.explore_frac)
     on_list = [r for r in chosen if r["arm"] in ("PICK", "EXPLORE")]
     rows = [[day.isoformat(), r["rank"], r["arm"], r["lead"], r.get("calendar_event_id") or "",
              r.get("color") or "", r["p_1d"], r["p_3d"], r["p_7d"], r["p_14d"], r["propensity"],
-             "; ".join(r.get("reasons") or []), model.version, f"{model.mode} / {r.get('ranker', 'model')}",
+             r.get("reason") or "; ".join(r.get("reasons") or []), model.version,
+             _mode_label(model, r),
              r.get("days_since_last_touch", "")] for r in on_list]
     m = model.metrics.get("oof_7d", {})
     return {
         "pick_date": day.isoformat(), "data_end": str(data_end), "leads_scored": len(uniq),
+        "dropped_before_picking": dropped,
         "model": {"version": model.version, "mode": model.mode, "auc": m.get("auc"),
                   "brier_skill": m.get("brier_skill"), "docs_7d_examples": model.positives_7d,
                   "benchmark_auc": model.metrics.get("benchmark_color_plus_promise_auc"),
-                  "ranker": model.metrics.get("ranker")},
+                  "ranker": model.metrics.get("ranker"),
+                  "uncertainty": model.metrics.get("uncertainty"),
+                  "promotion": model.metrics.get("promotion"),
+                  "challenger_promotion": model.metrics.get("challenger_promotion"),
+                  "blend": model.metrics.get("blend")},
         "rule_table": model.rule,
         "expected_docs_7d_if_all_worked": round(sum(r["p_7d"] for r in on_list), 2),
         "header": HEADER, "rows": rows,
@@ -134,6 +142,7 @@ def main():
         ap.add_argument(f"--{t}")
     ap.add_argument("--first-row", type=int, default=1, help="sheet row of the first --picks row")
     ap.add_argument("--n", type=int, default=pl.DEFAULT_N)
+    ap.add_argument("--max-idle", type=int, default=pl.MAX_IDLE_DAYS)
     ap.add_argument("--explore-frac", type=float, default=pl.DEFAULT_EXPLORE_FRAC)
     ap.add_argument("--out")
     a = ap.parse_args()

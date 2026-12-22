@@ -250,6 +250,9 @@ def lead_state(events: list[Event], as_of: dt.datetime | None = None) -> dict:
         "stages": sorted(set(stages)),
         "closed": bool(set(stages) & CLOSED_STAGES),
         "last_color": last_color,
+        # revisit date on the latest Color Log move ("call back on ..."), if any
+        "revisit_on": (rv.isoformat() if (rv := (colors[-1].data.get("revisit_on") if colors else None))
+                       and hasattr(rv, "isoformat") else None),
         "dead_color": (last_color or "").lower() in DEAD_COLORS,
         "color_moves": len(colors),
         "claims": len(claims),

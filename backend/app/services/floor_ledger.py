@@ -246,6 +246,7 @@ def parse_color_row(row: list, sheet_row: int) -> dict | None:
         "new_color": _cell(row, 4, 32),
         "stage": _cell(row, 6, 128),
         "reason": _cell(row, 7),
+        "revisit_on": parse_date(_cell(row, 8)),  # blank / "NEEDS DATE" -> None
         "worked_by": _cell(row, 9, 256),
     }
 
@@ -500,7 +501,8 @@ def load_color_moves(db: Session) -> list[dict]:
     rows = db.execute(select(FloorColorMove)).scalars().all()
     return [
         {"sheet_row": r.sheet_row, "seen_at": r.seen_at, "lead_name": r.lead_name, "old_color": r.old_color,
-         "new_color": r.new_color, "stage": r.stage, "reason": r.reason, "worked_by": r.worked_by}
+         "new_color": r.new_color, "stage": r.stage, "reason": r.reason, "revisit_on": r.revisit_on,
+         "worked_by": r.worked_by}
         for r in rows
     ]
 
