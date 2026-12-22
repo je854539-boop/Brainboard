@@ -205,8 +205,14 @@ def touch_angle(column_r: str | None, *notes: str | None) -> str | None:
     return " / ".join(found) if found else None
 
 
+def _levers_cell(row: list) -> str | None:
+    from app.services import levers as levers_mod
+    tags = levers_mod.parse_levers(_cell(row, 18, 256))
+    return ",".join(tags) if tags else None
+
+
 def parse_touch_row(row: list, sheet_row: int) -> dict | None:
-    """Touch Log A-R. P (Promise Kept) and Q (Days to Docs) are Sheet
+    """Touch Log A-S. P (Promise Kept) and Q (Days to Docs) are Sheet
     formulas derived from the other tabs -- recomputed here, not read.
     R is the pitch angle (see ANGLES)."""
     if not row or not any(str(c).strip() for c in row[:9]):
@@ -229,6 +235,8 @@ def parse_touch_row(row: list, sheet_row: int) -> dict | None:
         "evidence": _cell(row, 13),
         "source": _cell(row, 14, 64),
         "angle": touch_angle(_cell(row, 17), _cell(row, 13), _cell(row, 10)),
+        # S: lever tags the sweep wrote; blank -> derived from the text (app.services.levers)
+        "levers": _levers_cell(row),
     }
 
 
@@ -392,7 +400,7 @@ def parse_rows(rows: list[list], parser, first_sheet_row: int = 2) -> list[dict]
 
 TABS = (
     # (settings attr for tab name, range suffix, parser, model, links lead by event id)
-    ("floor_touch_log_tab", "A2:R", parse_touch_row, FloorTouchEvent, True),
+    ("floor_touch_log_tab", "A2:S", parse_touch_row, FloorTouchEvent, True),
     ("floor_color_log_tab", "A2:K", parse_color_row, FloorColorMove, False),
     ("floor_deal_history_tab", "A2:H", parse_milestone_row, FloorDealMilestone, True),
     ("floor_lender_response_tab", "A2:N", parse_lender_row, FloorLenderResponse, True),

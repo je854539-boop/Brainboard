@@ -761,7 +761,7 @@ class LeadContributor(Base):
 
 
 class FloorTouchEvent(Base):
-    """One attempt from the 'Touch Log' tab (columns A-O)."""
+    """One attempt from the 'Touch Log' tab (columns A-O, R angle, S levers)."""
 
     __tablename__ = "floor_touch_events"
 
@@ -786,6 +786,7 @@ class FloorTouchEvent(Base):
     evidence: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str | None] = mapped_column(String(64))
     angle: Mapped[str | None] = mapped_column(String(96))  # col R, "PRIMARY / SECOND" (floor_ledger.ANGLES)
+    levers: Mapped[str | None] = mapped_column(String(256))  # col S, comma-separated (app.services.levers)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
