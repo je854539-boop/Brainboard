@@ -1,4 +1,4 @@
-"""Money views for the sweeps: pipeline in dollars + repeat book. Read only.
+"""Money views for the sweeps: pipeline in dollars, repeat book, leak ledger. Read only.
 
   python scripts/money_view.py TOUCH.json DEALS.json STATEMENTS.json CLAIMS.json \
       [--color COLOR.json] [--date yyyy-mm-dd] [--json out.json]
@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services import floor_ledger as fl  # noqa: E402
 from app.services import lead_timeline as lt  # noqa: E402
 from app.services import money_view as mv  # noqa: E402
+from app.services import leak_ledger as ll  # noqa: E402
 
 
 def _vals(path):
@@ -36,7 +37,8 @@ def main():
     day = dt.date.fromisoformat(a.date)
     p = mv.pipeline_dollars(tl, day)
     b = mv.repeat_book(tl, day)
-    print(p["line"]); print(b["line"])
+    leak = ll.leak_ledger(tl, day)
+    print(p["line"]); print(b["line"]); print(leak["line"])
     print("\n30-day funding rate by stage (our history):")
     for s, r in p["stage_rates_30d"].items():
         print(f"  {s:14} {r['p30']:.1%}  ({r['funded']}/{r['reached']})")
@@ -51,8 +53,15 @@ def main():
     print("funded total:", f"${b['funded_total']:,}", "| per merchant:", [(m['lead'][:20], m['total_funded']) for m in b['merchants']])
     print("repeat merchants:", b["repeat_merchants"]); print("defaults/BK:", b["defaults_or_bk"])
     print("funded 45+ days ago, no new funding:", b["quiet_funded"][:12])
+    print(f"\nLEAK LEDGER (commission at median {leak['median_points']} pts: live ${leak['live_commission'] or 0:,}, lost 120d ${leak['closed_commission_120d'] or 0:,})")
+    for part in ("live", "closed"):
+        for k, v in leak[part].items():
+            print(f"  [{part}] {k}: {len(v)} files ${sum(x['dollars'] for x in v):,}")
+            for x in v[:8]:
+                extra = x.get("fix") or x.get("why") or ""
+                print(f"      {str(x['lead'])[:30]:30} ${x['dollars']:>9,} ({x['basis']})  {extra[:90]}")
     if a.json:
-        json.dump({"pipeline": p, "repeat_book": b}, open(a.json, "w"), indent=1, default=str)
+        json.dump({"pipeline": p, "repeat_book": b, "leak_ledger": leak}, open(a.json, "w"), indent=1, default=str)
 
 
 if __name__ == "__main__":
