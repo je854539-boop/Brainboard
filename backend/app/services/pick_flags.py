@@ -530,7 +530,8 @@ def no_docs_big_position(events: list[lt.Event] | None, day: dt.date) -> dict | 
                 best = (x, e.at.date(), near.strip()[:100])
                 first_pos = first_pos or e.at
         if first_pos and e.at >= first_pos and re.search(r"paid (?:it )?off|\bpif\b", t, re.I) and not re.search(
-                r"(?:will|gonna|going to|plans? to|by \w+ \d)\s*(?:\w+\s){0,2}(?:pif|pay)", t, re.I):
+                r"(?:will|gonna|going to|plans? to|be)\s*(?:\w+\s){0,2}(?:pif|pay)|pif\s*(?:by\s+)?(?:\w+\s)?\d", t, re.I):
+            # a promise to pay off ("will PIF by Dec 15", "PIF 12-15-26 yes") is not a payoff
             paid_on = paid_on or e.at.date()
     if not best and not weekly:
         return None
