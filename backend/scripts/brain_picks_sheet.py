@@ -4,7 +4,9 @@ this script only reads files and prints rows).
 
   pick     score every live lead as of the start of --date, choose the list
            (top 20 + 4 random, prediction_log.choose_picks) and print the
-           rows to append to 'Brain Picks' A:U.
+           rows to append to 'Brain Picks' A:V. P:U stay blank (filled by
+           resolve 14 days later); V is Flags (pick_flags: how to work the
+           lead today -- labels only, they don't change the ranking).
   resolve  read the existing 'Brain Picks' rows (--picks) and, for every
            unresolved row whose pick date is 14+ days inside the ledger,
            print the P:U cells to fill (worked within a day? docs in 7 / 14?).
@@ -31,11 +33,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services import docs_model as dm  # noqa: E402
 from app.services import floor_ledger as fl  # noqa: E402
 from app.services import lead_timeline as lt  # noqa: E402
+from app.services import pick_flags as pf  # noqa: E402
 from app.services import prediction_log as pl  # noqa: E402
 
 HEADER = ["Pick Date", "Rank", "Arm", "Lead", "Event ID", "Color", "P 1d", "P 3d", "P 7d", "P 14d",
           "Propensity", "Reasons", "Model", "Mode", "Days Since Touch",
-          "Worked 1d", "First Worked", "Docs On", "Docs 7d", "Docs 14d", "Resolved On"]
+          "Worked 1d", "First Worked", "Docs On", "Docs 7d", "Docs 14d", "Resolved On", "Flags"]
 OUTCOME_COL = "P"  # Worked 1d .. Resolved On = P:U
 
 
@@ -87,7 +90,9 @@ def cmd_pick(a) -> dict:
              r.get("color") or "", r["p_1d"], r["p_3d"], r["p_7d"], r["p_14d"], r["propensity"],
              r.get("reason") or "; ".join(r.get("reasons") or []), model.version,
              _mode_label(model, r),
-             r.get("days_since_last_touch", "")] for r in on_list]
+             r.get("days_since_last_touch", ""), "", "", "", "", "", "",
+             pf.flags_text(tl.get(r.get("calendar_event_id") or "")
+                           or tl.get("name:" + lt._norm_name(r.get("lead"))), day)] for r in on_list]
     m = model.metrics.get("oof_7d", {})
     return {
         "pick_date": day.isoformat(), "data_end": str(data_end), "leads_scored": len(uniq),

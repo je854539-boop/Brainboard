@@ -256,6 +256,7 @@ def make_picks(db, ledger: dict, pick_date: dt.date | None = None, n: int = DEFA
     if existing:
         rows = sorted((_as_dict(p) for p in existing), key=lambda r: r["rank"])
         created = False
+        timelines = lt.build_timelines(ledger)
     else:
         dm, timelines = docs_model.get_model(ledger)
         scored = docs_model.forecast(dm, timelines, dt.datetime.combine(pick_date, dt.time.min))
@@ -272,10 +273,15 @@ def make_picks(db, ledger: dict, pick_date: dt.date | None = None, n: int = DEFA
         db.commit()
         created = True
     on_list = [r for r in rows if r["arm"] in ("PICK", "EXPLORE")]
+    # flags are computed fresh for display only; they are not stored and never re-rank
+    from app.services import pick_flags
     return {
         "pick_date": pick_date.isoformat(), "created_now": created, "scored": len(rows),
-        "list": [_view({k: r.get(k) for k in ("rank", "arm", "lead_name", "calendar_event_id", "color",
-                                                "p_1d", "p_3d", "p_7d", "p_14d", "reasons")})
+        "list": [{**_view({k: r.get(k) for k in ("rank", "arm", "lead_name", "calendar_event_id", "color",
+                                                   "p_1d", "p_3d", "p_7d", "p_14d", "reasons")}),
+                  "flags": pick_flags.flags_for(timelines.get(r.get("lead_key") or "")
+                                                or timelines.get("name:" + lt._norm_name(r.get("lead_name"))),
+                                                pick_date)}
                  for r in sorted(on_list, key=lambda r: (r["arm"] != "PICK", r["rank"]))],
         "how_to_use": "Work every lead on the list today. The random ones are the fair test; calling them "
                       "like the rest is what makes the scorecard mean anything. The list is fixed for the day.",

@@ -1,0 +1,199 @@
+"""Flags for the Brain Picks list: short labels that say HOW to work a lead
+today. They never change the ranking (the list and its random arm stay a
+fair test); they only sit next to it in the 'Flags' column.
+
+Where each rule comes from (12/22 read of the funded book, the 64 docs-in
+leads and the 31 recorded calls):
+
+  CHASE <72h   every recorded lead that sent docs did it within 3 days of a
+               real conversation. A promise younger than 72h is worth a call.
+  CLOCK        "tonight / tomorrow" promises that passed 72h: none of 6 sent
+               after that. Stop chasing; touch on a clock.
+  SAID DATE    a date given on the call ("January", "after New Year", "when
+               the balance is lower"): 0 of 8 sent before that date. Touch
+               BEFORE the date (the floor's 12/28 habit), don't chase.
+  FRESH $      re-funded within 14 days: 2 of 2 finished cases broke
+               (Caulfield, Quinta). Fresh money also = the fastest senders.
+               Ask month-to-date and check for a same-day stack.
+  SBA          "I want an SBA" with statements in hand: 5 of 5 already
+               carried MCA/fintech debt or overdrafts. Read the statements.
+  ASK/REAL     asks over ~1.5x real monthly revenue broke or were declined;
+               under ~0.7x funded and stayed healthy.
+  PLACATER     3+ promises matured, none kept.
+  AFTER 5PM    most pickups after 5PM (4 of the 10 recorded senders).
+
+Pure functions over lead_timeline events, so the script and the app share
+them. Nothing here contacts anyone.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+
+from app.services import lead_timeline as lt
+from app.services import positions as positions_mod
+
+PROMISE_HOURS = 72
+FRESH_DAYS = 14
+SAID_DATE_MIN_DAYS = 7      # shorter than this is a promise, not a stated date
+ASK_HIGH, ASK_LOW = 1.5, 0.7
+
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_MONTH_RE = re.compile(
+    r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?(?:\s*(\d{1,2})(?:st|nd|rd|th)?\b)?", re.I)
+_NUM_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "eight": 8}
+_MONEY = re.compile(r"\$?\s?(\d{1,3}(?:[.,]\d{1,3})?)\s?(k|mil|m|,000)\b", re.I)
+
+
+def _next_occurrence(month: int, day: int, after: dt.date) -> dt.date:
+    year = after.year if (month, day) >= (after.month, after.day) else after.year + 1
+    return dt.date(year, month, min(day, 28))
+
+
+def said_date(text: str | None, said_on: dt.date | None) -> dt.date | None:
+    """When a merchant's timeline remark points to, or None if it doesn't
+    name a time ("call back later") or it's a same-week promise."""
+    if not text or not said_on:
+        return None
+    t = text.lower()
+    m = re.search(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b", t)
+    if m:
+        mo, d = int(m.group(1)), int(m.group(2))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            if m.group(3):
+                y = int(m.group(3))
+                return dt.date(y + 2000 if y < 100 else y, mo, min(d, 28))
+            return _next_occurrence(mo, d, said_on)
+    if re.search(r"new year|after the holidays|first of the year|beginning of the year", t):
+        return _next_occurrence(1, 2, said_on)
+    m = next((x for x in _MONTH_RE.finditer(t)
+              if x.group(1) != "may" or x.group(2)
+              or re.search(r"(in|early|mid|middle|end of|late)\s+$", t[:x.start()])), None)
+    if m:
+        mo = _MONTHS[m.group(1)[:3].lower()]
+        if m.group(2):
+            day = int(m.group(2))
+        elif re.search(r"\b(mid|middle)\b", t):
+            day = 15
+        elif re.search(r"\b(end|late)\b", t):
+            day = 25
+        else:
+            day = 1
+        target = _next_occurrence(mo, day, said_on)
+        return target
+    m = re.search(r"\b(\d+|a|an|one|two|three|four|five|six|eight)\s*(?:more\s*|to\s*\d+\s*)?(week|month)s?\b", t)
+    if m:
+        n = int(m.group(1)) if m.group(1).isdigit() else _NUM_WORDS[m.group(1)]
+        return said_on + dt.timedelta(days=n * (7 if m.group(2) == "week" else 30))
+    if re.search(r"next month|after the (1st|first)", t):
+        nxt = (said_on.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+        return nxt
+    return None
+
+
+def _money(text: str | None) -> float | None:
+    vals = []
+    for m in _MONEY.finditer(text or ""):
+        x = float(m.group(1).replace(",", ""))
+        unit = m.group(2).lower()
+        vals.append(x * 1e6 if unit in ("m", "mil") else x * 1e3)
+    return max(vals) if vals else None
+
+
+def flags_for(events: list[lt.Event] | None, day: dt.date) -> list[str]:
+    """Flags for one lead as of the start of `day` (only what was known before)."""
+    if not events:
+        return []
+    cut = dt.datetime.combine(day, dt.time.min)
+    seen = lt.snapshot(events, cut)
+    out: list[str] = []
+
+    docs_at = [e.at for e in seen
+               if (e.kind == "touch" and e.data.get("result") == "DOCS_IN")
+               or (e.kind == "milestone" and e.data.get("stage") in lt.DOCS_STAGES)]
+    last_docs = max(docs_at, default=None)
+
+    # 1-2. promise age
+    promises = [e for e in seen if e.kind == "touch" and e.data.get("result") == "DOCS_PROMISED"
+                and (last_docs is None or e.at > last_docs)]
+    if promises:
+        hours = (cut - promises[-1].at).total_seconds() / 3600
+        if hours < PROMISE_HOURS:
+            out.append(f"CHASE: docs promised {int(hours)}h ago (<72h)")
+        else:
+            out.append(f"CLOCK: promised {int(hours // 24)}d ago, past 72h - clock touch, not a chase; ask what changed")
+
+    # 3. a stated date still ahead
+    stated = []
+    for e in seen:
+        if e.kind == "claim" and e.data.get("claim_type") == "TIMELINE":
+            text, on = e.data.get("merchant_said"), e.data.get("said_on")
+        elif e.kind == "touch" and e.data.get("promise_due"):
+            text, on = e.data.get("promise_due"), e.data.get("occurred_on")
+        else:
+            continue
+        target = said_date(text, on)
+        if target and (target - on).days >= SAID_DATE_MIN_DAYS:
+            stated.append((e.at, target, text))
+    if stated:
+        _at, target, text = stated[-1]          # latest thing he said wins
+        if target > day:
+            out.append(f"SAID DATE {target:%m/%d} (\"{text.strip()[:40]}\") - touch before, don't chase")
+
+    # 4. fresh money: our own funding / prior funding tag, or a new funding on statements
+    fresh = []
+    for e in seen:
+        if e.kind == "milestone" and e.data.get("stage") in ("FUNDED", "PRIOR_FUNDING") and e.data.get("occurred_on"):
+            fresh.append((e.data["occurred_on"], "funded" if e.data["stage"] == "FUNDED" else "took money elsewhere"))
+    statements = lt.lead_statements(events, cut)
+    if statements:
+        for p in positions_mod.build_positions(statements, day):
+            for f in p.get("fundings") or []:
+                if f.get("on") and f.get("dated") and (f.get("amount") or 0) >= 5000 and p.get("kind") != "LOC":
+                    fresh.append((dt.date.fromisoformat(f["on"]), f"new {p.get('lender') or 'funding'} on statements"))
+    recent = [(d, why) for d, why in fresh if 0 <= (day - d).days <= FRESH_DAYS]
+    if recent:
+        d, why = max(recent)
+        out.append(f"FRESH $: {why} {(day - d).days}d ago - month-to-date + stack check (14-day rule)")
+
+    # 5. said SBA
+    said_text = " ".join(str(e.data.get(k) or "") for e in seen for k in ("merchant_said", "evidence")
+                         if e.kind in ("touch", "claim"))
+    if re.search(r"\bsba\b|\beidl\b", said_text, re.I):
+        out.append("SBA talk: read statements for live MCAs before believing it")
+
+    # 6. ask vs real monthly revenue
+    asks = [a for e in seen if e.kind == "claim" and e.data.get("claim_type") == "NEED"
+            if (a := _money(e.data.get("merchant_said")))]
+    feats = positions_mod.statement_features(statements, day) if statements else {}
+    real = feats.get("revenue_avg")
+    if asks and real:
+        ratio = asks[-1] / real
+        if ratio > ASK_HIGH:
+            out.append(f"ASK {ratio:.1f}x real revenue (>1.5x breaks or declines)")
+        elif ratio < ASK_LOW:
+            out.append(f"ASK {ratio:.1f}x real revenue (healthy size)")
+
+    # 7. placater
+    state = lt.lead_state(events, cut)
+    if state["promises_matured"] >= 3 and state["promises_kept_7d"] == 0:
+        out.append(f"PLACATER: {state['promises_matured']} promises, 0 kept")
+
+    # 8. picks up after 5PM
+    hours = []
+    for e in seen:
+        if e.kind == "touch" and e.data.get("result") in lt.PICKUP and e.data.get("occurred_time"):
+            try:
+                hours.append(int(str(e.data["occurred_time"]).split(":")[0]))
+            except ValueError:
+                pass
+    if len(hours) >= 2 and sum(h >= 17 for h in hours) / len(hours) > 0.5:
+        out.append("AFTER 5PM: most pickups were after 5")
+    return out
+
+
+def flags_text(events: list[lt.Event] | None, day: dt.date) -> str:
+    return " | ".join(flags_for(events, day))
