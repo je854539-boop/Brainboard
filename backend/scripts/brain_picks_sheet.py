@@ -33,7 +33,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services import docs_model as dm  # noqa: E402
 from app.services import floor_ledger as fl  # noqa: E402
 from app.services import lead_timeline as lt  # noqa: E402
-from app.services import pick_flags as pf  # noqa: E402
+from app.services import pick_flags as pf
+from app.services import lever_tests as lv  # noqa: E402
 from app.services import prediction_log as pl  # noqa: E402
 
 HEADER = ["Pick Date", "Rank", "Arm", "Lead", "Event ID", "Color", "P 1d", "P 3d", "P 7d", "P 14d",
@@ -93,6 +94,17 @@ def cmd_pick(a) -> dict:
              r.get("days_since_last_touch", ""), "", "", "", "", "", "",
              pf.flags_text(tl.get(r.get("calendar_event_id") or "")
                            or tl.get("name:" + lt._norm_name(r.get("lead"))), day)] for r in on_list]
+    # explore tests: append the lead's test arm(s) to its flags cell
+    for row, r in zip(rows, on_list):
+        key = r.get("calendar_event_id") or "name:" + lt._norm_name(r.get("lead"))
+        tf = lv.tests_for_lead(tl.get(key) or [], key, day)
+        if tf:
+            row[21] = " | ".join(x for x in [row[21]] + tf if x)
+    lever_tests = []
+    for en in lv.enroll(tl, day):
+        lead = next((e.data.get("lead_name") for e in tl[en["key"]] if e.data.get("lead_name")), en["key"])
+        lever_tests.append({"lead": lead, "calendar_event_id": "" if en["key"].startswith("name:") else en["key"],
+                            "test": en["test"], "arm": en["arm"], "new": en["new"], "flag": lv.flag_text(en)})
     m = model.metrics.get("oof_7d", {})
     # docs-in files worked by one rep only (not on the pick list: they already sent docs)
     single_voice = []
@@ -115,6 +127,7 @@ def cmd_pick(a) -> dict:
         "rule_table": model.rule,
         "expected_docs_7d_if_all_worked": round(sum(r["p_7d"] for r in on_list), 2),
         "single_voice": single_voice,
+        "lever_tests": lever_tests,
         "header": HEADER, "rows": rows,
     }
 
