@@ -133,7 +133,8 @@ def cmd_pick(a) -> dict:
         lead = next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), key)
         big_tickets.append({"lead": lead, "calendar_event_id": "" if key.startswith("name:") else key,
                             "last_touch": last.isoformat(), **bt})
-    big_tickets.sort(key=lambda b: (b["when"] or "9999", -(b["ask"] or b["took"] or 0)))
+    big_tickets.sort(key=lambda b: (b["when"] or "9999", -max(b["ask"] or 0, b["took"] or 0, b["offered"] or 0,
+                                                          (b["weekly_payment"] or 0) * 40)))
     return {
         "pick_date": day.isoformat(), "data_end": str(data_end), "leads_scored": len(uniq),
         "dropped_before_picking": dropped,

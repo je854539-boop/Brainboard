@@ -306,6 +306,16 @@ def _big_amounts(text: str, need_context: bool) -> list[float]:
     return out
 
 
+_WEEKLY_PAY = re.compile(r"\$?(\d{2,3}(?:\.\d)?)\s?k\s*(?:a\s+week|/\s?wk|per\s+week|weekly)", re.I)
+BIG_WEEKLY = 15_000     # ~15K+/wk implies a position of roughly 600K+ (JL ~22-23K/wk on 1M+, Jmh ~43-44K/wk on 1.5M)
+
+
+def _weekly_pay(text: str) -> float | None:
+    vals = [float(m.group(1)) * 1e3 for m in _WEEKLY_PAY.finditer(text or "")]
+    vals = [v for v in vals if v >= BIG_WEEKLY]
+    return max(vals) if vals else None
+
+
 def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
     """BIG TICKET: the merchant asked for, or already took, $200K+.
     From the 12/22 big-ticket study: big tickets go to steady revenue on
@@ -319,6 +329,7 @@ def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
     cut = dt.datetime.combine(day, dt.time.min)
     seen = lt.snapshot(events, cut)
     asks, took, re_lane, when = [], [], False, None
+    offered, weekly = [], []
     for e in seen:
         if e.kind == "claim":
             t, ct = str(e.data.get("merchant_said") or ""), e.data.get("claim_type")
@@ -339,15 +350,32 @@ def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
             a = _big_amounts(str(e.data.get("evidence") or ""), True)
             if a:
                 took.append((e.at, max(a), str(e.data.get("evidence"))))
+        elif e.kind == "milestone" and e.data.get("stage") == "OFFER":
+            ev = str(e.data.get("evidence") or "")
+            m = re.search(r"(?:got him|offered|approved(?: for)?)\s*\$?(\d{3})\s?k", ev, re.I)
+            if m and int(m.group(1)) * 1e3 >= BIG_MIN and not re.search(r"supposedly|has a \d", ev, re.I):
+                offered.append((e.at, int(m.group(1)) * 1e3, ev))
+            t2 = re.search(r"took\s*\$?(\d{3})\s?k", ev, re.I)
+            if t2 and int(t2.group(1)) * 1e3 >= BIG_MIN:
+                took.append((e.at, int(t2.group(1)) * 1e3, ev))
+        if e.kind in ("touch", "claim"):
+            t = " ".join(str(e.data.get(k) or "") for k in ("merchant_said", "evidence", "notes"))
+            w = _weekly_pay(t)
+            if w:
+                weekly.append((e.at, w, t))
     statements = lt.lead_statements(events, cut)
     if statements:
         for p in positions_mod.build_positions(statements, day):
             for f in p.get("fundings") or []:
                 if (f.get("amount") or 0) >= BIG_MIN and p.get("kind") != "LOC":
                     took.append((cut, f["amount"], f"{p.get('lender') or 'lender'} on statements"))
-    if not asks and not took:
+    if not asks and not took and not offered and not weekly:
         return None
     parts = []
+    if offered:
+        parts.append(f"we got him {offered[-1][1] / 1e3:,.0f}K, not taken")
+    if weekly:
+        parts.append(f"pays ~{max(w[1] for w in weekly) / 1e3:,.0f}K/wk on another position (implies a big ticket)")
     if asks:
         parts.append(f"said {asks[-1][1] / 1e3:,.0f}K" + (f" ({when:%m/%d})" if when else ""))
     if took:
@@ -358,7 +386,16 @@ def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
     tier_l = tier.split()[1] if tier else None
     state = lt.lead_state(events, cut)
     placater = state["promises_matured"] >= 3 and state["promises_kept_7d"] == 0
-    if re_lane:
+    if offered and not took:
+        read = "walked on structure, not approval (term / LOC / price): ask what payment and term he would take"
+    elif weekly and not asks:
+        paid = any(e.kind in ("touch", "claim") and e.at > weekly[-1][0] and re.search(
+            r"paid off|pif\b", " ".join(str(e.data.get(k) or "") for k in ("merchant_said", "evidence")), re.I)
+            for e in seen)
+        read = ("that position is PAID OFF: clean book, he renews when cash tightens - stay on the clock, not off the list"
+                if paid else
+                "payoff / consolidation window: clock where that position is (50% / paid off) and be there first")
+    elif re_lane:
         read = "real estate: HELOC / commercial lane (Victor), not MCA"
     elif not statements:
         read = "UNVERIFIED: statements first (big talk without statements is often placating)"
@@ -372,8 +409,11 @@ def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
     return {"flag": "BIG TICKET: " + ", ".join(parts) + " | " + read,
             "ask": asks[-1][1] if asks else None, "took": max(t[1] for t in took) if took else None,
             "when": when.isoformat() if when else None, "real_estate": re_lane,
+            "offered": offered[-1][1] if offered else None,
+            "weekly_payment": max(w[1] for w in weekly) if weekly else None,
             "verified": bool(statements), "tier": tier_l, "placater": placater,
-            "said": (asks[-1][2] if asks else took[-1][2])[:140]}
+            "said": (asks[-1][2] if asks else took[-1][2] if took else offered[-1][2] if offered
+                     else weekly[-1][2])[:140]}
 
 
 def flags_text(events: list[lt.Event] | None, day: dt.date) -> str:
