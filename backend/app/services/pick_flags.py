@@ -311,6 +311,15 @@ BIG_WEEKLY = 15_000     # ~15K+/wk implies a position of roughly 600K+ (JL ~22-2
 
 
 def _weekly_pay(text: str) -> float | None:
+    """15K+/wk on ONE position. Not payroll / revenue, and not a stacker's
+    combined pulls ("15K a week between all advances", "5 positions")."""
+    if re.search(r"between all|all (?:the )?advances|all positions|\b[2-9] positions", text or "", re.I):
+        return None
+    if re.search(r"payroll", text or "", re.I) and not re.search(r"paying", text or "", re.I):
+        return None
+    if re.search(r"revenue|deposits|sales", text or "", re.I) and not re.search(
+            r"paying|payment|pull|debit", text or "", re.I):
+        return None
     vals = [float(m.group(1)) * 1e3 for m in _WEEKLY_PAY.finditer(text or "")]
     vals = [v for v in vals if v >= BIG_WEEKLY]
     return max(vals) if vals else None
@@ -422,7 +431,7 @@ def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
     if offered and not took:
         read = "walked on structure, not approval (term / LOC / price): ask what payment and term he would take"
     elif weekly and not asks:
-        paid = any(e.kind in ("touch", "claim") and e.at > weekly[-1][0] and re.search(
+        paid = any(e.kind in ("touch", "claim") and e.at >= weekly[0][0] and re.search(
             r"paid off|pif\b", " ".join(str(e.data.get(k) or "") for k in ("merchant_said", "evidence")), re.I)
             for e in seen)
         read = ("that position is PAID OFF: clean book, he renews when cash tightens - stay on the clock, not off the list"

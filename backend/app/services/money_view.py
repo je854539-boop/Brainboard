@@ -313,6 +313,102 @@ def _bad_names(timelines) -> set[str]:
     return {lt._norm_name(_name(ev, k)) for k, ev in timelines.items() if _bad_after(ev)}
 
 
+OUTSIDE_FACTOR = 1.35     # assumed payback factor on an outside position when the notes don't say
+_PCT_PAID = re.compile(r"(\d{1,3})\s?%\s*(?:paid|through|in)", re.I)
+_LEFT = re.compile(r"(\d{1,3})\s*(payments?|weeks?|wks?|months?)\s*left", re.I)
+_PAID_OFF = re.compile(r"paid (?:it )?off|\bpif\b|that's paid off", re.I)
+_TOOK = re.compile(r"(?:took|got|funded(?: for)?)\s*\$?(\d{1,3}(?:[.,]\d{1,3})*)\s?(k|m|mil|million)?\b", re.I)
+_ON = re.compile(r"(?:funded|took it|started)\s*(?:on|in)?\s*(\d{4}-\d{2}-\d{2})", re.I)
+
+
+def outside_positions(timelines, day: dt.date, ahead: int = 60) -> list[dict]:
+    """Big positions merchants carry with OTHER lenders (15K+/wk payments or a
+    PRIOR_FUNDING of 200K+), clocked to their 50% and payoff when the notes give
+    a start date, a % paid or payments left; PAID OFF when a later note says so.
+    These are the 2nd-5th position / consolidation windows on big tickets."""
+    from app.services import pick_flags as pf      # lazy: pick_flags is the flag layer
+    out = []
+    bad_names = _bad_names(timelines)
+    for key, events in timelines.items():
+        if _funded(events) or _bad_after(events):
+            continue
+        name = _name(events, key)
+        if lt._norm_name(name) in bad_names:
+            continue
+        cut = dt.datetime.combine(day, dt.time.min)
+        seen = lt.snapshot(events, cut)
+        weekly, size, start, pct, left, paid_on, lender = None, None, None, None, None, None, None
+        for e in seen:
+            text = " ".join(str(e.data.get(k) or "") for k in ("merchant_said", "evidence"))
+            if not text.strip():
+                continue
+            on = e.at.date()
+            w = pf._weekly_pay(text) if e.kind in ("touch", "claim") else None
+            if w:
+                weekly = w
+                lm = re.search(r"(apollo|mulligan|kapitus|forward|itria|world global|ondeck|fundation|square|spartan|"
+                               r"bluevine|libertas|cfg|rowan|fenix|honest|revenued|newtek)", text, re.I)
+                lender = lm.group(1).title() if lm else lender
+            if e.kind == "milestone" and e.data.get("stage") == "PRIOR_FUNDING" or e.kind == "claim" and \
+                    e.data.get("claim_type") == "FUNDED_AMOUNT":
+                for m in _TOOK.finditer(text):
+                    x = float(m.group(1).replace(",", ""))
+                    u = (m.group(2) or "").lower()
+                    v = x * 1e6 if u in ("m", "mil", "million") else x * 1e3 if u == "k" else x
+                    if v >= 200_000:
+                        size = max(size or 0, v)
+                sm = _ON.search(text)
+                if sm:
+                    start = dt.date.fromisoformat(sm.group(1))
+            pm = _PCT_PAID.search(text)
+            if pm and weekly:
+                pct = (on, int(pm.group(1)) / 100)
+            lm2 = _LEFT.search(text)
+            if lm2 and weekly:
+                n, unit = int(lm2.group(1)), lm2.group(2).lower()
+                left = (on, n * (4.33 if unit.startswith("month") else 1))
+            if _PAID_OFF.search(text) and (weekly or size) and paid_on is None:
+                paid_on = on                    # first time we heard it
+        if not weekly or (size or weekly * 40) < 500_000:
+            continue
+        payback = (size or 0) * OUTSIDE_FACTOR
+        total_wk = payback / weekly if payback else None
+        row = {"lead": name, "key": key, "lender": lender or "outside lender", "weekly_payment": weekly,
+               "position_size": size, "size_basis": "per note" if size else "unknown (weekly x40 used for ranking)",
+               "term_weeks_est": round(total_wk, 1) if total_wk else None}
+        half = payoff = None
+        if paid_on and (not pct or paid_on >= pct[0]) and (not left or paid_on >= left[0]):
+            row.update({"window": "PAID OFF", "on": paid_on.isoformat(),
+                        "read": "clean book after a big position: he renews when cash tightens - stay on the clock"})
+        else:
+            if left:
+                payoff = left[0] + dt.timedelta(weeks=left[1])
+                if total_wk:
+                    half = payoff - dt.timedelta(weeks=total_wk / 2)
+            elif pct and total_wk:
+                half = pct[0] + dt.timedelta(weeks=(0.5 - pct[1]) * total_wk)
+                payoff = pct[0] + dt.timedelta(weeks=(1 - pct[1]) * total_wk)
+            elif pct:
+                row["pct_paid"] = pct[1]
+            elif start and total_wk:
+                half = start + dt.timedelta(weeks=total_wk / 2)
+                payoff = start + dt.timedelta(weeks=total_wk)
+            if half or payoff:
+                nxt = half if half and half >= day - dt.timedelta(days=30) else payoff
+                row.update({"window": "50%" if nxt == half else "PAYOFF", "on": nxt.isoformat(),
+                            "half_on": half.isoformat() if half else None,
+                            "payoff_on": payoff.isoformat() if payoff else None,
+                            "read": "be first at 50% (renewal / consolidation of the big position)"})
+            else:
+                row.update({"window": "TIMING UNKNOWN", "on": None,
+                            "read": "ask on the next call: when did you take it / how many payments left (that clocks the 50%)"})
+        if row["on"]:
+            row["days_from_today"] = (dt.date.fromisoformat(row["on"]) - day).days
+        out.append(row)
+    out.sort(key=lambda r: (r["on"] is None, r["on"] or ""))
+    return out
+
+
 def repeat_book(timelines, day: dt.date, ahead: int = 60) -> dict:
     """Merchants we funded: our deal's 50% / payoff dates and his other
     positions' windows, with the dollars of position paying down."""
@@ -376,6 +472,11 @@ def repeat_book(timelines, day: dt.date, ahead: int = 60) -> dict:
         "quiet_funded": sorted(({"lead": m["lead"], "days_since_last_funding": m["days_since_last"]}
                                 for m in live if m["days_since_last"] >= 45), key=lambda x: -x["days_since_last_funding"]),
         "merchants": merchants,
+        "outside_big_positions": (outside := outside_positions(timelines, day, ahead)),
+        "outside_line": ("OUTSIDE BIG POSITIONS: " + (" | ".join(
+            f"{o['lead'][:28]} ~{o['weekly_payment'] / 1e3:,.0f}K/wk {o['lender']}"
+            + (f" on {o['position_size'] / 1e6:,.2f}M" if o["position_size"] else "")
+            + f" -> {o['window']}" + (f" {o['on']}" if o["on"] else "") for o in outside) or "none")),
         "line": (f"REPEAT BOOK {day.isoformat()}: {len(live)} live funded merchants | "
                  f"windows next 30d {sum(0 <= w['days_from_today'] <= 30 for w in windows)} "
                  f"(${due(0, 30):,.0f} of position) | next 60d ${due(0, 60):,.0f} | "

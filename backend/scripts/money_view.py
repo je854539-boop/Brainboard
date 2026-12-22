@@ -38,7 +38,7 @@ def main():
     p = mv.pipeline_dollars(tl, day)
     b = mv.repeat_book(tl, day)
     leak = ll.leak_ledger(tl, day)
-    print(p["line"]); print(b["line"]); print(leak["line"])
+    print(p["line"]); print(b["line"]); print(b["outside_line"]); print(leak["line"])
     print("\n30-day funding rate by stage (our history):")
     for s, r in p["stage_rates_30d"].items():
         print(f"  {s:14} {r['p30']:.1%}  ({r['funded']}/{r['reached']})")
