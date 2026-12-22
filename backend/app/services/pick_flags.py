@@ -316,6 +316,32 @@ def _weekly_pay(text: str) -> float | None:
     return max(vals) if vals else None
 
 
+_LENDER_RAN = re.compile(r"(?:(?:we|victor|max|tony|shaun|nick)\s+got(?:\s+him)?|got\s+him)\s+\$?(\d{1,3}(?:,\d{3})+|\d{3}\s?k)(?:\s+for\s+him)?"
+                         r"|approv(?:ed|al)\s+(?:for\s+)?\$?(\d{1,3}(?:,\d{3})+|\d{3}\s?k)", re.I)
+_PHONE_OFFER = re.compile(r"offered\s+\$?(\d{1,3}(?:,\d{3})+|\d{3}\s?k)", re.I)
+
+
+def _amt(x: str) -> float:
+    x = x.replace(",", "").replace(" ", "").lower()
+    return float(x[:-1]) * 1e3 if x.endswith("k") else float(x)
+
+
+def _approval(text: str) -> tuple[float, bool] | None:
+    """(amount, lender_ran) for an approval / offer of 200K+ in a note, else None.
+    lender_ran=False means a broker's phone number ("Max offered 477k"), which
+    only counts once statements are in."""
+    for rx, ran in ((_LENDER_RAN, True), (_PHONE_OFFER, False)):
+        for m in rx.finditer(text or ""):
+            g = next(x for x in m.groups() if x)
+            near = text[max(0, m.start() - 30):m.start()]
+            if re.search(r"if (?:i|we) got|let's say|supposedly", near, re.I):
+                continue
+            v = _amt(g)
+            if v >= BIG_MIN and v <= 20e6:
+                return v, ran
+    return None
+
+
 def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
     """BIG TICKET: the merchant asked for, or already took, $200K+.
     From the 12/22 big-ticket study: big tickets go to steady revenue on
@@ -352,12 +378,19 @@ def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
                 took.append((e.at, max(a), str(e.data.get("evidence"))))
         elif e.kind == "milestone" and e.data.get("stage") == "OFFER":
             ev = str(e.data.get("evidence") or "")
-            m = re.search(r"(?:got him|offered|approved(?: for)?)\s*\$?(\d{3})\s?k", ev, re.I)
-            if m and int(m.group(1)) * 1e3 >= BIG_MIN and not re.search(r"supposedly|has a \d", ev, re.I):
-                offered.append((e.at, int(m.group(1)) * 1e3, ev))
             t2 = re.search(r"took\s*\$?(\d{3})\s?k", ev, re.I)
             if t2 and int(t2.group(1)) * 1e3 >= BIG_MIN:
                 took.append((e.at, int(t2.group(1)) * 1e3, ev))
+        if e.kind in ("milestone", "touch"):
+            ev = " ".join(str(e.data.get(k) or "") for k in ("evidence", "merchant_said"))
+            if e.kind == "milestone" and e.data.get("stage") != "OFFER":
+                ev = ""
+            amt = _approval(ev)
+            # a broker's number on the phone is a pitch, not an offer: it counts only
+            # when a lender ran it ("we got $X for him", "approved") or statements were in first
+            if amt and (amt[1] or any(x.kind == "statement" or (x.kind == "milestone" and x.data.get("stage") == "DOCS_IN")
+                                      for x in seen if x.at <= e.at)):
+                offered.append((e.at, amt[0], ev))
         if e.kind in ("touch", "claim"):
             t = " ".join(str(e.data.get(k) or "") for k in ("merchant_said", "evidence", "notes"))
             w = _weekly_pay(t)
