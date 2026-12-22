@@ -114,6 +114,26 @@ def cmd_pick(a) -> dict:
             if f.startswith("SINGLE VOICE"):
                 lead = next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), key)
                 single_voice.append({"lead": lead, "calendar_event_id": "" if key.startswith("name:") else key, "flag": f})
+    # big tickets: $200K+ asked or taken before, open leads only, dated asks first
+    big_tickets = []
+    for key, events in tl.items():
+        bt = pf.big_ticket(events, day)
+        if not bt:
+            continue
+        seen = lt.snapshot(events, dt.datetime.combine(day, dt.time.min))
+        if any(e.kind == "milestone" and e.data.get("stage") in lt.CLOSED_STAGES | {"DEFAULT_AFTER_FUNDING", "BANKRUPTCY"}
+               for e in seen):
+            continue
+        colors = [e for e in seen if e.kind == "color"]
+        if colors and "red" in (colors[-1].data.get("new_color") or "").lower():
+            continue
+        last = max((e.at.date() for e in seen if e.kind == "touch"), default=None)
+        if last is None or (day - last).days > 120:
+            continue
+        lead = next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), key)
+        big_tickets.append({"lead": lead, "calendar_event_id": "" if key.startswith("name:") else key,
+                            "last_touch": last.isoformat(), **bt})
+    big_tickets.sort(key=lambda b: (b["when"] or "9999", -(b["ask"] or b["took"] or 0)))
     return {
         "pick_date": day.isoformat(), "data_end": str(data_end), "leads_scored": len(uniq),
         "dropped_before_picking": dropped,
@@ -130,6 +150,7 @@ def cmd_pick(a) -> dict:
         "single_voice": single_voice,
         "lever_tests": lever_tests,
         "revival": revival.revival_list(tl, day),
+        "big_tickets": big_tickets,
         "header": HEADER, "rows": rows,
     }
 

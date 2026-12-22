@@ -216,6 +216,11 @@ def flags_for(events: list[lt.Event] | None, day: dt.date) -> list[str]:
         if t:
             out.append(t)
 
+    # 11. big ticket ($200K+ asked or taken before)
+    bt = big_ticket(events, day)
+    if bt:
+        out.append(bt["flag"])
+
     # 10. single voice on a docs-in file that hasn't moved
     if last_docs is not None and (cut - last_docs).days <= SINGLE_VOICE_DAYS:
         moved = any(e.kind == "milestone" and e.data.get("stage") in MOVED_STAGES for e in seen)
@@ -270,6 +275,105 @@ def statement_tier(statements: list[dict], day: dt.date) -> str | None:
         tier = "B"
     detail = f" ({len(active)} active, {daily} daily, {nsf} NSF)"
     return _TIER_NOTE[tier] + detail
+
+
+BIG_MIN = 200_000
+_REAL_ESTATE = re.compile(r"propert|\bhome\b|house|\bland\b|apprais|heloc|refi\b|refinanc|mortgage|building|real estate", re.I)
+_FUND_WORDS = re.compile(r"fund|took|got|renew|loan|advance|position|offer|approved|need|want|use|looking|capital|"
+                         r"injection|project|equipment|inventory|payoff|consolidat|balance|owe", re.I)
+_REV_WORDS = re.compile(r"/mo\b|a month|monthly|per month|/yr|a year|per year|annual|revenue|deposits|sales|makes|doing", re.I)
+
+
+_BIG_MONEY = re.compile(r"\$?\s?(\d{1,3}(?:[.,]\d{1,3})?)\s?(k|million|mil|m|,000)\b", re.I)
+
+
+def _big_amounts(text: str, need_context: bool) -> list[float]:
+    out = []
+    for m in _BIG_MONEY.finditer(text or ""):
+        x = float(m.group(1).replace(",", ""))
+        unit = m.group(2).lower()
+        v = x * 1e6 if unit in ("m", "mil", "million") else x * 1e3
+        if not (BIG_MIN <= v <= 20e6):
+            continue
+        near = text[max(0, m.start() - 40):m.end() + 25]
+        if re.search(r"a/r|receivable", near, re.I):
+            continue                      # money owed to him, not a ticket
+        if _REV_WORDS.search(near) and not re.search(r"took|got|renew|funded|wants?|need|use", near, re.I):
+            continue                      # a revenue figure, not a ticket
+        if need_context and not _FUND_WORDS.search(near):
+            continue
+        out.append(v)
+    return out
+
+
+def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
+    """BIG TICKET: the merchant asked for, or already took, $200K+.
+    From the 12/22 big-ticket study: big tickets go to steady revenue on
+    long terms (tier A/B), are usually renewals / consolidations (payoff +
+    new money), are lost on structure (term, monthly payment, LOC) rather
+    than amount, blew up on weak files (our 200K / 150K on stackers both
+    went BK), and big talk without statements is often placating.
+    Real-estate asks go to the HELOC / commercial lane."""
+    if not events:
+        return None
+    cut = dt.datetime.combine(day, dt.time.min)
+    seen = lt.snapshot(events, cut)
+    asks, took, re_lane, when = [], [], False, None
+    for e in seen:
+        if e.kind == "claim":
+            t, ct = str(e.data.get("merchant_said") or ""), e.data.get("claim_type")
+            if ct in ("NEED", "TIMELINE"):
+                a = [] if re.match(r"\s*\(?no\b", t, re.I) else _big_amounts(t, False)   # "no (to $1M...)" = he said no
+                if a:
+                    asks.append((e.at, max(a), t))
+                    w = said_date(t, e.data.get("said_on"))
+                    if w and w > day:
+                        when = w
+            elif ct in ("FUNDED_AMOUNT", "LENDER", "PAID_IN"):
+                a = _big_amounts(t, False)
+                if a:
+                    took.append((e.at, max(a), t))
+            if ct in ("NEED", "TIMELINE", "BALANCE") and _big_amounts(t, False) and _REAL_ESTATE.search(t):
+                re_lane = True
+        elif e.kind == "milestone" and e.data.get("stage") in ("PRIOR_FUNDING",):
+            a = _big_amounts(str(e.data.get("evidence") or ""), True)
+            if a:
+                took.append((e.at, max(a), str(e.data.get("evidence"))))
+    statements = lt.lead_statements(events, cut)
+    if statements:
+        for p in positions_mod.build_positions(statements, day):
+            for f in p.get("fundings") or []:
+                if (f.get("amount") or 0) >= BIG_MIN and p.get("kind") != "LOC":
+                    took.append((cut, f["amount"], f"{p.get('lender') or 'lender'} on statements"))
+    if not asks and not took:
+        return None
+    parts = []
+    if asks:
+        parts.append(f"said {asks[-1][1] / 1e3:,.0f}K" + (f" ({when:%m/%d})" if when else ""))
+    if took:
+        parts.append(f"took {max(t[1] for t in took) / 1e3:,.0f}K before")
+    feats = positions_mod.statement_features(statements, day) if statements else {}
+    rev = feats.get("revenue_avg_3m")
+    tier = statement_tier(statements, day) if statements else None
+    tier_l = tier.split()[1] if tier else None
+    state = lt.lead_state(events, cut)
+    placater = state["promises_matured"] >= 3 and state["promises_kept_7d"] == 0
+    if re_lane:
+        read = "real estate: HELOC / commercial lane (Victor), not MCA"
+    elif not statements:
+        read = "UNVERIFIED: statements first (big talk without statements is often placating)"
+    elif tier_l == "C" or placater:
+        read = "RISK: big number on a " + ("daily stacker" if tier_l == "C" else "placater") + \
+               " (our big tickets on weak files went BK)"
+    else:
+        tier_l = tier_l if tier_l != "D" else "D (no MCA on statements)"
+        read = f"fits: tier {tier_l}, real rev {rev / 1e3:,.0f}K/mo" if rev else f"fits: tier {tier_l}"
+        read += " - they buy structure (long term / monthly / LOC / payoff), not the number"
+    return {"flag": "BIG TICKET: " + ", ".join(parts) + " | " + read,
+            "ask": asks[-1][1] if asks else None, "took": max(t[1] for t in took) if took else None,
+            "when": when.isoformat() if when else None, "real_estate": re_lane,
+            "verified": bool(statements), "tier": tier_l, "placater": placater,
+            "said": (asks[-1][2] if asks else took[-1][2])[:140]}
 
 
 def flags_text(events: list[lt.Event] | None, day: dt.date) -> str:
