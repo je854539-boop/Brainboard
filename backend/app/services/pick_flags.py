@@ -250,7 +250,7 @@ _TIER_NOTE = {
     "A": "TIER A prime/credit line: sends right after a draw and shops - be first",
     "B": "TIER B weekly mid-market: sends when cash gets tight - ask month-to-date",
     "C": "TIER C daily stacker: new money ~monthly - time it to a daily dropping off",
-    "D": "TIER D no MCA on statements: lowest yield (1 of 6 moved)",
+    "D": "TIER D no MCA on statements: a first-position file (1 of 6 moved so far)",
 }
 
 

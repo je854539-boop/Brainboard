@@ -45,8 +45,15 @@ Work methods only. Small samples are marked; treat them as leads to test, not la
   files ended in BK.
 
 ## The position clock
-We do first positions and stacked positions (placed up to a 12th). The sweet spot is the
-2nd-5th: the merchant already knows how MCA works and has a payment history.
+We do every position, 1st through 12th. **First positions, especially buyouts:** a
+merchant carrying several positions (or one big one near 50%) can be paid off into one
+first position with a lower, longer payment. That's what big merchants buy (structure,
+not the number), so a stacked file with steady revenue is a buyout lead, not just a
+stack. The 2nd-5th is the sweet spot for volume: the merchant knows how MCA works and has
+a payment history.
+- Buyout cues: "I want one payment" (Ávila, "consolidar en un solo pago"), "I want a
+  monthly" (USA Air), a big weekly payment ("replacing the $43K weekly Apollo payment",
+  Jmh), several daily pulls on solid revenue, a position at 50-70% paid.
 - Every funded merchant and every big outside position gets a clock: 50% paid and payoff.
   Be first at 50%. Ask "how many payments left?" when the start date isn't known.
 - A paid-off merchant with a big history is the best renewal there is: stay on the clock,

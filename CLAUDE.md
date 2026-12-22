@@ -7,13 +7,19 @@ These are the floor's rules, as Jose taught them. When a rule changes, change it
 - Brainboard is the brain for the CCS (Creative Capital Solutions) MCA brokerage floor.
   It reads the floor's calendar, notes, transcripts and bank statements and tells the
   floor who to work, when, and what to learn next.
-- **We are brokers, not the lender.** If the lender approves, we sell. We do first
-  positions and stacked positions (we have placed up to a 12th position). New merchants
-  bring the money in; the edge is being there for the next position, usually the
-  2nd-5th: clock their positions and be first when they are ready for more.
-- Goal: fund $1-2M a month. Big tickets ($250K+) go to steady revenue on long terms,
-  usually as renewals or consolidations, and are lost on structure (term, monthly
-  payment, LOC, price), not amount.
+- **We are brokers, not the lender.** If the lender approves, we sell. This is Jose and
+  Seb building a pod that funds **at least $1M a month, up to $2M**. Every piece of this
+  system is judged by whether it gets us there.
+- **Every position, 1st through 12th.** We do first positions, especially on a
+  **buyout** (paying off his existing positions into one first position), and stacked
+  positions (placed up to a 12th). New merchants bring the money in; the edge is the
+  position clock: know every position he carries, and be first when he is ready for the
+  next one, the buyout or the renewal. The 2nd-5th is the sweet spot for volume.
+- Big tickets ($250K+) go to steady revenue on long terms, usually as renewals,
+  buyouts or consolidations, and are lost on structure (term, monthly payment, LOC,
+  price), not amount.
+- The whole system (floor data, brain, calls, lead gen, data sources and subscriptions,
+  surfaces, routines) is mapped in `docs/system_map.md`.
 
 ## Hard rules (never break)
 1. **No AI outreach.** Never call, text or email a merchant, rep or anyone else. Humans do
