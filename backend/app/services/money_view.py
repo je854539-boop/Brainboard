@@ -18,6 +18,7 @@ money in the pipeline sits, not what to pitch.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import random
 import re
 import statistics
@@ -187,6 +188,37 @@ def stage_rates(timelines, data_end: dt.date, horizon: int = 30) -> dict:
     return rates
 
 
+FLOW_LOOKBACK_DAYS = 90
+
+
+def unseen_flow(timelines, day: dt.date, bad_names: set[str] | None = None) -> dict:
+    """Our fundings in the last 90 days that the staged pipeline could NOT
+    have seen 30 days before they funded: brand-new leads that funded fast,
+    and repeat fundings on merchants we already funded. Grading the forecast
+    (Brain Ledger backtest 12/22) showed these were most of the money, so the
+    forecast adds their 30-day run rate as its own term."""
+    bad_names = bad_names or set()
+    amounts, n_all = [], 0
+    for key, events in timelines.items():
+        if lt._norm_name(_name(events, key)) in bad_names:
+            continue
+        funds = _funded(events)
+        for i, f in enumerate(funds):
+            if not (day - dt.timedelta(days=FLOW_LOOKBACK_DAYS) <= f["on"] < day) or not f["amount"]:
+                continue
+            n_all += 1
+            seen_by = dt.datetime.combine(f["on"] - dt.timedelta(days=30), dt.time.min)
+            staged_before = any(e.kind == "milestone" and e.at < seen_by
+                                and STAGE_MAP.get(e.data.get("stage"), "OPEN") != "OPEN"
+                                for e in events)
+            repeat = i > 0
+            if repeat or not staged_before:
+                amounts.append(f["amount"])
+    per = 30 / FLOW_LOOKBACK_DAYS
+    return {"deals_per_30d": round(len(amounts) * per, 2), "dollars_per_30d": round(sum(amounts) * per),
+            "amounts": amounts, "of_all_fundings": f"{len(amounts)}/{n_all}"}
+
+
 def pipeline_dollars(timelines, day: dt.date, sims: int = 4000, seed: int = 7) -> dict:
     data_end = day - dt.timedelta(days=1)
     rates = stage_rates(timelines, data_end)
@@ -233,6 +265,7 @@ def pipeline_dollars(timelines, day: dt.date, sims: int = 4000, seed: int = 7) -
                      "weight": round(size), "weight_range": [round(lo), round(hi)], "basis": basis,
                      "expected": round(p * size)})
     rows.sort(key=lambda r: -r["expected"])
+    flow = unseen_flow(timelines, day, bad_names)
     rng = random.Random(seed)
     totals = []
     for _ in range(sims):
@@ -240,6 +273,12 @@ def pipeline_dollars(timelines, day: dt.date, sims: int = 4000, seed: int = 7) -
         for r in rows:
             if rng.random() < r["p30"]:
                 t += rng.uniform(*r["weight_range"]) if r["weight_range"][1] > r["weight_range"][0] else r["weight"]
+        if flow["amounts"]:                  # deals the pipeline can't see yet (fast new deals, repeats)
+            k, acc, lim = 0, rng.random(), math.exp(-flow["deals_per_30d"])
+            while acc > lim:
+                k += 1
+                acc *= rng.random()
+            t += sum(rng.choice(flow["amounts"]) for _ in range(k))
         totals.append(t)
     totals.sort()
     q = lambda f: round(totals[int(f * (len(totals) - 1))]) if totals else 0
@@ -247,11 +286,13 @@ def pipeline_dollars(timelines, day: dt.date, sims: int = 4000, seed: int = 7) -
     for r in rows:
         by_stage[r["stage"]]["leads"] += 1
         by_stage[r["stage"]]["expected"] += r["expected"]
-    exp = sum(r["expected"] for r in rows)
+    staged = sum(r["expected"] for r in rows)
+    exp = staged + flow["dollars_per_30d"]
     return {
         "day": day.isoformat(), "open_leads": len(rows),
         "stage_rates_30d": rates,
         "expected_funded_30d": exp,
+        "staged_30d": staged, "flow_30d": flow,
         "range_30d": {"p10": q(0.10), "p50": q(0.50), "p90": q(0.90)},
         "chance_hit_1m": round(sum(t >= GOAL[0] for t in totals) / len(totals), 3) if totals else 0,
         "gap_to_1m": max(0, GOAL[0] - exp),
@@ -261,6 +302,7 @@ def pipeline_dollars(timelines, day: dt.date, sims: int = 4000, seed: int = 7) -
         "top": rows[:25],
         "share_from_top10": round(sum(r["expected"] for r in rows[:10]) / exp, 2) if exp else None,
         "line": (f"PIPELINE $ {day.isoformat()}: expected funded next 30d ${exp:,.0f} "
+                 f"(staged leads ${staged:,.0f} + unseen flow ${flow['dollars_per_30d']:,.0f}) "
                  f"(range ${q(0.10):,.0f}-${q(0.90):,.0f}) | chance of $1M+ "
                  f"{(sum(t >= GOAL[0] for t in totals) / len(totals) if totals else 0):.0%} | "
                  f"top 10 leads = {(sum(r['expected'] for r in rows[:10]) / exp if exp else 0):.0%} of it"),
