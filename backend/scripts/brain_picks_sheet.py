@@ -133,6 +133,25 @@ def cmd_pick(a) -> dict:
         lead = next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), key)
         big_tickets.append({"lead": lead, "calendar_event_id": "" if key.startswith("name:") else key,
                             "last_touch": last.isoformat(), **bt})
+    # open leads with no docs in who already carry a big position elsewhere
+    no_docs_big = []
+    for key, events in tl.items():
+        nd = pf.no_docs_big_position(events, day)
+        if not nd:
+            continue
+        seen = lt.snapshot(events, dt.datetime.combine(day, dt.time.min))
+        colors = [e for e in seen if e.kind == "color"]
+        if colors and "red" in (colors[-1].data.get("new_color") or "").lower():
+            continue
+        touches = [e for e in seen if e.kind == "touch"]
+        last = max((e.at.date() for e in touches), default=None)
+        if last is None or (day - last).days > 150:
+            continue
+        lead = next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), key)
+        no_docs_big.append({"lead": lead, "calendar_event_id": "" if key.startswith("name:") else key,
+                            "last_touch": last.isoformat(), "days_idle": (day - last).days,
+                            "conversations": sum(1 for e in touches if e.data.get("result") in lt.PICKUP), **nd})
+    no_docs_big.sort(key=lambda r: (r["days_idle"] > 8, -(r["size"] or (r["weekly"] or 0) * 40)))
     big_tickets.sort(key=lambda b: (b["when"] or "9999", -max(b["ask"] or 0, b["took"] or 0, b["offered"] or 0,
                                                           (b["weekly_payment"] or 0) * 40)))
     return {
@@ -152,6 +171,7 @@ def cmd_pick(a) -> dict:
         "lever_tests": lever_tests,
         "revival": revival.revival_list(tl, day),
         "big_tickets": big_tickets,
+        "no_docs_big_position": no_docs_big,
         "header": HEADER, "rows": rows,
     }
 

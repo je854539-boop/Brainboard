@@ -221,6 +221,11 @@ def flags_for(events: list[lt.Event] | None, day: dt.date) -> list[str]:
     if bt:
         out.append(bt["flag"])
 
+    # 12. no docs in, but a big position elsewhere
+    nd = no_docs_big_position(events, day)
+    if nd:
+        out.append(nd["flag"])
+
     # 10. single voice on a docs-in file that hasn't moved
     if last_docs is not None and (cut - last_docs).days <= SINGLE_VOICE_DAYS:
         moved = any(e.kind == "milestone" and e.data.get("stage") in MOVED_STAGES for e in seen)
@@ -456,6 +461,92 @@ def big_ticket(events: list[lt.Event] | None, day: dt.date) -> dict | None:
             "verified": bool(statements), "tier": tier_l, "placater": placater,
             "said": (asks[-1][2] if asks else took[-1][2] if took else offered[-1][2] if offered
                      else weekly[-1][2])[:140]}
+
+
+_POS_AMT = re.compile(r"(?:took|takes|paid off|got|funded(?: for)?|renewed(?: \w+)? for|borrowed|received|gave (?:them|him)|"
+                      r"balance(?: is)?(?: around)?|owes?)\s*(?:\w+\s){0,3}\$?(\d{1,3}(?:,\d{3})+|\d{2,3}(?:\.\d)?\s?k|"
+                      r"\d(?:\.\d+)?\s?(?:m|mil|million))\b", re.I)
+_POS_NOT = re.compile(r"sba|eidl|bank loan|from the bank|with the bank|home|house|property|mortgage|truck loan|"
+                      r"equipment loan|a/r|receivable|revenue|deposits|a month|/mo\b|per month|job|contract|project|bid", re.I)
+_PITCH = re.compile(r"if (?:i|we) got|let's say|we got|victor got|got him|offered|offer|approv|supposedly|would you", re.I)
+_LENDERS = re.compile(r"(apollo|mulligan|kapitus|forward|itria|world global|ondeck|on deck|fundation|square|spartan|bluevine|"
+                      r"libertas|cfg|rowan|fenix|honest|revenued|newtek|capybara|kalamata|one park|litefund|swift|lend bug|"
+                      r"swiss|wwfg|pearl|elevate|everest|cloudfund|velocity|headway|rapid|credibly|ocean|byzfunder|vox|"
+                      r"parkview|cobalt|paypal|capital source|nitro|expansion|fox funding|thoro)", re.I)
+BIG_POSITION_MIN = 100_000
+
+
+def _pos_amount(g: str) -> float:
+    g = g.replace(",", "").replace(" ", "").lower()
+    for suf, mu in (("million", 1e6), ("mil", 1e6), ("m", 1e6), ("k", 1e3)):
+        if g.endswith(suf):
+            return float(g[:-len(suf)]) * mu
+    return float(g)
+
+
+def no_docs_big_position(events: list[lt.Event] | None, day: dt.date) -> dict | None:
+    """NO DOCS, BIG POSITION: an open lead with no docs or statements in who
+    already carries a big position elsewhere (took / owes 100K+, or 15K+/wk on
+    one position). From the 12/22 scan: these are 2nd-5th position plays on a
+    big first position, and nothing about them is verified until docs come in.
+    Pitches ("if I got you 500K"), lender approvals, SBA / bank / real estate
+    and a stacker's combined pulls don't count."""
+    if not events:
+        return None
+    cut = dt.datetime.combine(day, dt.time.min)
+    seen = lt.snapshot(events, cut)
+    if lt.lead_statements(events, cut):
+        return None
+    if any(e.kind == "milestone" and e.data.get("stage") in
+           ("DOCS_IN", "SUBMITTED", "APPROVED", "CONTRACT_SENT", "SIGNED", "FUNDED", "DEAD",
+            "DEFAULT_AFTER_FUNDING", "BANKRUPTCY") for e in seen):
+        return None
+    if any(e.kind == "touch" and e.data.get("result") == "DOCS_IN" for e in seen):
+        return None
+    best, weekly, lenders, paid_on, first_pos = None, None, set(), None, None
+    for e in seen:
+        if e.kind not in ("touch", "claim", "milestone"):
+            continue
+        t = " ".join(str(e.data.get(k) or "") for k in ("merchant_said", "evidence"))
+        if not t.strip():
+            continue
+        for m in _LENDERS.finditer(t):
+            lenders.add(m.group(1).title())
+        if (a := _approval(t)) and a[1]:
+            return None                     # a lender approval means statements went in somewhere
+        w = _weekly_pay(t) if e.kind != "milestone" else None
+        if w:
+            weekly = (max(w, weekly[0]) if weekly else w, e.at.date())
+            first_pos = first_pos or e.at
+        for m in _POS_AMT.finditer(t):
+            near = t[max(0, m.start() - 30):m.end() + 30]
+            clause = re.split(r"[,.;/|]", t[max(0, m.start() - 30):m.start()])[-1] + m.group(0)
+            if _PITCH.search(clause):
+                continue
+            if _POS_NOT.search(near) and not _LENDERS.search(near):
+                continue
+            x = _pos_amount(m.group(1))
+            if BIG_POSITION_MIN <= x <= 5e6 and (best is None or x > best[0]):
+                best = (x, e.at.date(), near.strip()[:100])
+                first_pos = first_pos or e.at
+        if first_pos and e.at >= first_pos and re.search(r"paid (?:it )?off|\bpif\b", t, re.I) and not re.search(
+                r"(?:will|gonna|going to|plans? to|by \w+ \d)\s*(?:\w+\s){0,2}(?:pif|pay)", t, re.I):
+            paid_on = paid_on or e.at.date()
+    if not best and not weekly:
+        return None
+    parts = []
+    if best:
+        parts.append(f"took/owes {best[0] / 1e3:,.0f}K ({best[1]:%m/%d})")
+    if weekly:
+        parts.append(f"pays ~{weekly[0] / 1e3:,.0f}K/wk")
+    if lenders:
+        parts.append("/".join(sorted(lenders)[:3]))
+    read = ("paid off: clean book, renewal window - docs now set the clock" if paid_on else
+            "no statements: get docs in - they show real revenue, what each position pulls and when it hits 50%")
+    return {"flag": "NO DOCS, BIG POSITION: " + ", ".join(parts) + " | " + read,
+            "size": best[0] if best else None, "weekly": weekly[0] if weekly else None,
+            "lenders": sorted(lenders), "paid_off_on": paid_on.isoformat() if paid_on else None,
+            "said": best[2] if best else None}
 
 
 def flags_text(events: list[lt.Event] | None, day: dt.date) -> str:
