@@ -104,6 +104,14 @@ def _loose_match(a: frozenset, b: frozenset) -> bool:
     return len(small) >= 2 or (len(small) == 1 and len(next(iter(small))) >= 6 and len(big) <= 2)
 
 
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def _uuid_in(text: str | None) -> str | None:
+    m = _UUID.search(text or "")
+    return m.group(0).lower() if m else None
+
+
 def _key(item: dict) -> str:
     return (item.get("calendar_event_id") or "").strip() or "name:" + _norm_name(item.get("lead_name"))
 
@@ -178,14 +186,24 @@ def build_timelines(ledger: dict[str, list[dict]]) -> dict[str, list[Event]]:
                     return name_to_keys[hits[0]]
         return set()
 
+    uuid_keys: dict[str, set[str]] = {}         # lead UUID (Drive folder "Name | UUID", Deal History C) -> lead keys
+
     def keys_for(item: dict) -> set[str]:
         k = _key(item)
         if k in touch_keys:
             return {k}
+        u = _uuid_in(item.get("calendar_event_id")) or _uuid_in(item.get("drive_folder"))
+        if u and u in uuid_keys:
+            return uuid_keys[u]
         by_name = name_to_keys.get(_norm_name(item.get("lead_name"))) or loose_keys(item.get("lead_name"))
         if by_name:
             return by_name
         return {k if not k.startswith("name:") else "name:" + _norm_name(item.get("lead_name"))}
+
+    for m in ledger.get("milestones", []):
+        u = _uuid_in(m.get("calendar_event_id"))
+        if u and u not in uuid_keys:
+            uuid_keys[u] = keys_for(m)
 
     def add(kind: str, item: dict, at: dt.datetime | None, via_spine: bool = True):
         if at is None:
