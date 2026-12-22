@@ -32,7 +32,7 @@ Status: **Live** = running daily. **Built** = code exists, not switched on. **Ne
 | Lender Response | Approvals, declines, reasons, hours | Logged per response | Lender map, offers | Live; thin |
 | Calls / transcripts | Read-backs, firm send times, words | Call analysis | Text signals, levers | Live on Deepgram; **Next: local transcription** |
 | Funded Sheet | Funded deals | Read only | Repeat book, position clock | Live |
-| SignalWire calls | Same fields + frozen tier and trigger | Webhook on every call | Touch Log (Line = SignalWire) | **Next** |
+| SignalWire calls | Same fields + frozen tier, explore flag, why | Lead-call sweep after each call finishes | Touch Log (Line = SignalWire) | Built |
 | Big Advanced list | Confirmed revenue, owner phones, years, industry | Imported on server | Attack order | Built |
 | UCC / SoS / Cobalt | MCA liens, filing dates, standing | Enrichment | Positions, buyouts, attack triggers | Built; keys to confirm |
 | Import Genius + AIS + CME, HigherGov, NOAA, FMCSA, GDELT | Why-now triggers | Enrichment / waterfalls | Attack triggers, waterfall leads | Built; keys to confirm |
@@ -51,7 +51,7 @@ Status: **Live** = running daily. **Built** = code exists, not switched on. **Ne
 | **Statement tiers** (A credit line, B weekly, C daily stacker, D no MCA / first position) | How and when to time him | Statement patterns | When statements land | Timing of the ask | Docs / funded by tier | Monthly | Live |
 | **Lever tests / explore arms** | Whether a lever causes docs | Randomized arms | Ongoing | Rep runs the assigned arm | Arm vs arm, about 900 conversations per arm for docs | When a test resolves | Live |
 | **Attack order** (Big Advanced tiers A-D) | Who on the cold list first, and why now | Fit, reach, liens, triggers | Before each SignalWire batch | SignalWire reps in queue order | Docs by tier and trigger, **vs the 15% random** | Monthly; replace priors with measured weights | Built; **Next: frozen-tier logging + random slice** |
-| **SignalWire queue** | Dial order | Attack order + 7-day cross-dialer block | Continuous | Rep takes the next call | Dialer vs dialer scorecard | Weekly | **Next** |
+| **SignalWire queue** | Dial order | Score order + 15% random control + 7-day cross-dialer block + book / do-not-call blocks | Continuous | Rep takes the next call | Scorecard: tier vs explore, dialer vs dialer | Weekly | Built |
 | **Waterfalls** (CME Macro, Agriculture) | Which squeezed companies to call | Signal → identify → filter → contact | Silo sweep | Rep calls | 12+ docs per 100 conversations or 1 funded a month in 60 days | Keep / cut at 60 days (L3) | Built; **Next: point triggers into attack order; lower revenue target** |
 
 ### Outputs (where the loop reports)
@@ -60,7 +60,7 @@ Status: **Live** = running daily. **Built** = code exists, not switched on. **Ne
 | Brain Ledger | What the brain said and how it turned out | Daily append; graded weekly | Live |
 | Weekly Sweep | The week's grades and leaks | Mondays | Live |
 | Coverage / Phase A | How much of the pipeline the brain can see | Daily | Live |
-| **Weekly scorecard** | Docs by dialer, rep, list, tier, trigger; 48h submits; follow rate; funded $ | Weekly | **Next** |
+| **Weekly scorecard** | Docs by line, SignalWire tier vs explore, 48h submits, follow rate, missing Lead Source | Weekly | Built (`scripts/scorecard.py`); Monday routine next |
 
 ## 3. The reasoning chain, end to end
 ```
@@ -78,11 +78,11 @@ Lead gen (company dialer · Big Advanced · UCC · waterfalls)
 ## 4. Where the loop is open today, and the fix
 | Gap | Loop broken | Effect | Fix | Priority |
 |---|---|---|---|---|
-| Floor follows ~1% of nudges | L0 | The brain's decisions aren't tested | Queue = brain on SignalWire; follow rate on the scorecard; standup | **1** |
-| SignalWire calls not logged | L0→L1 | Half the future production invisible | Webhook → Touch Log with frozen tier / trigger | **1** |
-| SignalWire can't see company-dialer calls | L0 | Double-dials, complaints | 7-day cross-dialer block + merged do-not-call | **1** |
-| Lead Source blank on ~476 leads | L1→L3 | Can't tell which list pays | Lead Source on every lead, both dialers | **1** |
-| No weekly scorecard | L1→L3 | No one sees the grades | Build it | **2** |
+| Floor follows ~1% of nudges | L0 | The brain's decisions aren't tested | **Built 12/22:** SignalWire queue = brain order with 15% random control; follow rate on `scripts/scorecard.py`. Still needs: standup + reps on the queue | partly done |
+| ~~SignalWire calls not logged~~ | L0→L1 | — | **Built 12/22:** finished calls append to Touch Log (Line = SignalWire, frozen tier / explore / why in Evidence); advanced candidates get Deal History LEAD_CREATED with Lead Source (`dialer_loop.py`) | done |
+| ~~SignalWire can't see company-dialer calls~~ | L0 | — | **Built 12/22:** 7-day block from the Touch Log mirror, book block for purchased lists, company do-not-call merge; queue stays empty until `dialer_company_dnc_path` is set (fails closed) | done; set the path |
+| Lead Source blank on ~476 leads | L1→L3 | Can't tell which list pays | **Built 12/22:** SignalWire leads get it automatically; `scripts/scorecard.py` lists every new lead missing it each week. Still needs: reps fill it on company-dialer leads | partly done |
+| No weekly scorecard | L1→L3 | No one sees the grades | **Built 12/22:** `scripts/scorecard.py` (by line, SignalWire tier vs explore, 48h submits, picks followed, missing Lead Source). Still needs: a Monday routine to run and post it | partly done |
 | Attack-order weights are priors | L2 | Cold-list ranking is a guess | Random slice + grading + monthly refit | **2** |
 | No monthly promotion gate in code | L2 | Models change by hand or not at all | Champion / challenger job | **2** |
 | Line "unknown", Angle / Levers thin | L1 | Can't learn which line or lever works | Note standard; Hourly Sync parses line | 3 |

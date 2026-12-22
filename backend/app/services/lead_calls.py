@@ -314,6 +314,15 @@ def sweep(db: Session) -> dict:
             break
         if write_call_line(db, recording):
             result["lines_written"] += 1
+
+    # SignalWire calls -> Touch Log (Line = SignalWire) and Lead Source ->
+    # Deal History, so the brain grades both dialers on the same rows.
+    from app.services import dialer_loop
+
+    try:
+        result.update(dialer_loop.sweep(db))
+    except Exception:  # noqa: BLE001 -- a Sheets hiccup must not stop call linking
+        logger.exception("dialer loop writeback failed -- will retry next tick")
     return result
 
 

@@ -81,6 +81,9 @@ class DialQueueEntry:
     company_name: str
     to_number: str | None
     attempts_so_far: int
+    tier: str | None = None  # frozen at placement -- see services/dialer_loop.py
+    reason: str | None = None
+    explore: bool = False
 
 
 def _area_code(phone: str | None) -> str | None:
@@ -486,7 +489,8 @@ def build_dial_queue(db: Session, campaign: DialerCampaign) -> list[DialQueueEnt
             if disposition != DialerDisposition.UNSET or count >= campaign.max_attempts_per_lead:
                 continue
             entries.append(
-                DialQueueEntry("silo_candidate", candidate.candidate_uid, candidate.company_name, candidate.phone, count)
+                DialQueueEntry("silo_candidate", candidate.candidate_uid, candidate.company_name, candidate.phone, count,
+                               reason=(candidate.notes or "")[:200] or None)
             )
 
     # Optional deterministic split -- e.g. {"shard": {"of": 2, "index": 0}}
@@ -505,6 +509,13 @@ def build_dial_queue(db: Session, campaign: DialerCampaign) -> list[DialQueueEnt
         of, index = shard["of"], shard["index"]
         entries = [e for e in entries if e.entity_uid.bytes[-1] % of == index]
 
+    # Close the loop (services/dialer_loop.py): skip anyone the company
+    # dialer touched recently, anyone already in our book (purchased lists),
+    # and the company do-not-call list; then dial in the brain's order with
+    # a random explore share spread through the queue as the control.
+    from app.services import dialer_loop  # local: dialer_loop reads models only
+
+    entries = dialer_loop.apply(db, campaign, entries)
     cap = min(campaign.max_list_size or HARD_MAX_LIST_SIZE, HARD_MAX_LIST_SIZE)
     return entries[:cap]
 
@@ -553,6 +564,9 @@ def place_outbound_call(
         to_number=entry.to_number or "",
         attempt_number=entry.attempts_so_far + 1,
         status=DialerCallStatus.QUEUED,
+        queue_tier=entry.tier,
+        queue_reason=(entry.reason or None) and entry.reason[:500],
+        explore=entry.explore,
     )
     db.add(attempt)
     db.flush()

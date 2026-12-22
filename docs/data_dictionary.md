@@ -46,3 +46,6 @@ position) · NO DOCS, BIG POSITION · TEST arms (2ND_VOICE, ASK_TEXT, BURST). Co
 PIPELINE $ (staged leads + unseen flow, a forecast weight, not offer sizes) · REPEAT BOOK
 (our 50% / payoff windows and other lenders' windows) · OUTSIDE BIG POSITIONS · LEAK LEDGER
 · PHASE A (how much of the pipeline the brain can see) · REVIVAL · Brain Ledger scorecard.
+
+## SignalWire rows on the Touch Log (from `dialer_loop.py`)
+Line = `SignalWire`, Source = `signalwire`, Channel = Call. Result is the mechanical outcome only: NA (no answer / busy), HANGUP (<20s), PICKUP (20-59s), CONTACT (60s+), FAILED. Evidence carries the call id tail, status, seconds, campaign, the frozen tier (A-D, or `explore` for the random control) and the why. Event ID is the calendar event, or `silo:<candidate id>` before the merchant is a lead. The rep's calendar note stays the human record.

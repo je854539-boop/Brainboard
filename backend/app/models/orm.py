@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -699,6 +699,14 @@ class DialerCallAttempt(Base):
     # inbound call nobody picked up (falls to voicemail instead).
     answered_by_co_broker: Mapped[CoBroker | None] = mapped_column(_pg_enum(CoBroker, "co_broker"))
     error: Mapped[str | None] = mapped_column(Text)
+    # Frozen brain prediction at placement (services/dialer_loop.py): tier A-D
+    # by score quartile of that day's pool, the reason, and whether this was
+    # a random explore (control) call. Written before any outcome exists.
+    queue_tier: Mapped[str | None] = mapped_column(String(8))
+    queue_reason: Mapped[str | None] = mapped_column(String(512))
+    explore: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    touch_logged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lead_source_logged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     placed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     updated_at: Mapped[datetime] = mapped_column(

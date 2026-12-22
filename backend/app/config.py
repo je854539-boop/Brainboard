@@ -347,6 +347,17 @@ class Settings(BaseSettings):
     # many minutes are treated as stale (missed status webhook) and don't
     # block the stream forever.
     dialer_busy_guard_minutes: int = 15
+    # Closed loop (services/dialer_loop.py). SignalWire skips leads the
+    # company dialer touched within this many days (Touch Log mirror).
+    dialer_cross_block_days: int = 7
+    # Share of each SignalWire queue dialed in random order as the control
+    # that proves whether the brain's ranking adds docs.
+    dialer_explore_fraction: float = 0.15
+    # Server path to the company dialer's do-not-call export (CSV / text of
+    # numbers). Empty = none merged yet; set it before launch.
+    dialer_company_dnc_path: str = ""
+    # Fail closed: no SignalWire queue until that list is set.
+    dialer_require_company_dnc: bool = True
     # Agent-first only: when to play a short "this call may be recorded"
     # notice to the merchant on answer, before the rep is connected.
     #   "all_party_states" (default) -- only when the merchant is in an
