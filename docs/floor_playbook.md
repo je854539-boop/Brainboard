@@ -40,7 +40,7 @@ Work methods only. Small samples are marked; treat them as leads to test, not la
 - **Big talk without statements** is often placating (said 1-2M, never delivered).
 - **Tiers from statements:** A prime / credit line (sends right after a draw, shops: be
   first) · B weekly mid-market (sends when cash is tight: ask month-to-date) · C daily
-  stacker (new money ~monthly: time it to a daily dropping off) · D no MCA (lowest yield).
+  stacker (new money ~monthly: time it to a daily dropping off) · D no MCA on statements (a first-position file; lowest docs rate so far, 1 of 6 moved).
 - **Big numbers on weak files are a risk:** our two biggest fundings on stacked / short-term
   files ended in BK.
 
