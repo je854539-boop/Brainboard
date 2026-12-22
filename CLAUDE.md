@@ -75,3 +75,4 @@ These are the floor's rules, as Jose taught them. When a rule changes, change it
   bottleneck is the floor following the brain, not more views.
 - Data meaning: `docs/data_dictionary.md`. How the pod works a lead: `docs/floor_playbook.md`.
   How the whole desk runs (roles, rhythm, notes, dialers, sources, loop, scorecard, risks): `docs/operating_plan.md`.
+  Every piece cross-referenced to the closed loop (predict, act, log, grade, update): `docs/closed_loop.md`.
