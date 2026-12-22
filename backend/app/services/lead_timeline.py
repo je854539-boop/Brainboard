@@ -75,6 +75,35 @@ def _norm_name(name: str | None) -> str:
     return " ".join(text.split())
 
 
+_SUFFIX = {"llc", "inc", "corp", "corporation", "co", "the", "ltd", "pllc", "pc", "dba", "and", "&", "of"}
+
+
+def _loose_names(name: str | None) -> list[frozenset]:
+    """Token sets for a name and each alias in parentheses or after '-',
+    minus LLC / Inc / The: 'Gig Companies (NMG Enterprises Inc)' ->
+    {gig, companies}, {nmg, enterprises}. Used only when the exact name
+    finds nothing."""
+    raw = _PREFIX.sub("", (name or "").strip()).split("|")[0]
+    raw = _PHONE.sub(" ", raw)
+    parts = [raw] + re.findall(r"\(([^)]*)\)", raw)
+    parts[0] = re.sub(r"\([^)]*\)", " ", parts[0])
+    parts += [x for x in re.split(r"\s-\s|-(?=[a-z])", parts[0].lower()) if x.strip()][1:]
+    parts[0] = re.split(r"\s-\s|-(?=[a-zA-Z])", parts[0])[0]
+    out = []
+    for p_ in parts:
+        toks = frozenset(t for t in re.sub(r"[^a-z0-9 ]", " ", p_.lower()).split() if t not in _SUFFIX)
+        if toks:
+            out.append(toks)
+    return out
+
+
+def _loose_match(a: frozenset, b: frozenset) -> bool:
+    small, big = (a, b) if len(a) <= len(b) else (b, a)
+    if not small <= big:
+        return False
+    return len(small) >= 2 or (len(small) == 1 and len(next(iter(small))) >= 6 and len(big) <= 2)
+
+
 def _key(item: dict) -> str:
     return (item.get("calendar_event_id") or "").strip() or "name:" + _norm_name(item.get("lead_name"))
 
@@ -124,12 +153,36 @@ def build_timelines(ledger: dict[str, list[dict]]) -> dict[str, list[Event]]:
         if not k.startswith("name:"):
             touch_keys.add(k)
             name_to_keys[_norm_name(t.get("lead_name"))].add(k)
+    for t in ledger.get("touches", []):        # leads the Touch Log only knows by name
+        n = _norm_name(t.get("lead_name"))
+        if _key(t).startswith("name:") and n and n not in name_to_keys:
+            name_to_keys[n].add("name:" + n)
+    for m in ledger.get("milestones", []):     # leads only Deal History knows (no touches)
+        n = _norm_name(m.get("lead_name"))
+        if n and n not in name_to_keys:
+            name_to_keys[n].add(_key(m))
+
+    loose_index = [(toks, n) for n in name_to_keys for toks in _loose_names(n)]
+
+    def loose_keys(name: str | None) -> set[str]:
+        variants = _loose_names(name)
+        for mine in variants[1:] + variants[:1]:     # legal name in (parens) first
+            best: dict[str, int] = {}
+            for toks, n in loose_index:
+                if _loose_match(mine, toks):
+                    best[n] = max(best.get(n, 0), len(mine & toks))
+            if best:
+                top = max(best.values())
+                hits = [n for n, v in best.items() if v == top]
+                if len(hits) == 1:               # only an unambiguous match
+                    return name_to_keys[hits[0]]
+        return set()
 
     def keys_for(item: dict) -> set[str]:
         k = _key(item)
         if k in touch_keys:
             return {k}
-        by_name = name_to_keys.get(_norm_name(item.get("lead_name")))
+        by_name = name_to_keys.get(_norm_name(item.get("lead_name"))) or loose_keys(item.get("lead_name"))
         if by_name:
             return by_name
         return {k if not k.startswith("name:") else "name:" + _norm_name(item.get("lead_name"))}
