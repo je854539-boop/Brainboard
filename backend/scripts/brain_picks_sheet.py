@@ -94,6 +94,13 @@ def cmd_pick(a) -> dict:
              pf.flags_text(tl.get(r.get("calendar_event_id") or "")
                            or tl.get("name:" + lt._norm_name(r.get("lead"))), day)] for r in on_list]
     m = model.metrics.get("oof_7d", {})
+    # docs-in files worked by one rep only (not on the pick list: they already sent docs)
+    single_voice = []
+    for key, events in tl.items():
+        for f in pf.flags_for(events, day):
+            if f.startswith("SINGLE VOICE"):
+                lead = next((e.data.get("lead_name") for e in events if e.data.get("lead_name")), key)
+                single_voice.append({"lead": lead, "calendar_event_id": "" if key.startswith("name:") else key, "flag": f})
     return {
         "pick_date": day.isoformat(), "data_end": str(data_end), "leads_scored": len(uniq),
         "dropped_before_picking": dropped,
@@ -107,6 +114,7 @@ def cmd_pick(a) -> dict:
                   "blend": model.metrics.get("blend")},
         "rule_table": model.rule,
         "expected_docs_7d_if_all_worked": round(sum(r["p_7d"] for r in on_list), 2),
+        "single_voice": single_voice,
         "header": HEADER, "rows": rows,
     }
 

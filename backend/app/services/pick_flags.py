@@ -21,6 +21,11 @@ leads and the 31 recorded calls):
                under ~0.7x funded and stayed healthy.
   PLACATER     3+ promises matured, none kept.
   AFTER 5PM    most pickups after 5PM (4 of the 10 recorded senders).
+  SINGLE VOICE docs are in, nothing after (no offer/close), and only one rep has
+               worked it. Statement sim 12/22: stalled files averaged 1 voice and
+               ~1 text; files that moved had 2 voices, ~4.6 texts, ~2.9 second-phone
+               touches. Put a second voice / phone / text on it. Docs in the last
+               60 days only.
 
 Pure functions over lead_timeline events, so the script and the app share
 them. Nothing here contacts anyone.
@@ -33,7 +38,10 @@ import re
 
 from app.services import lead_timeline as lt
 from app.services import positions as positions_mod
+from app.services import levers as levers_mod
 
+MOVED_STAGES = {"OFFER", "APPROVED", "CONTRACT_SENT", "SIGNED"} | lt.CLOSED_STAGES
+SINGLE_VOICE_DAYS = 60    # older docs-in files are history, not a rescue
 PROMISE_HOURS = 72
 FRESH_DAYS = 14
 SAID_DATE_MIN_DAYS = 7      # shorter than this is a promise, not a stated date
@@ -192,6 +200,21 @@ def flags_for(events: list[lt.Event] | None, day: dt.date) -> list[str]:
                 pass
     if len(hours) >= 2 and sum(h >= 17 for h in hours) / len(hours) > 0.5:
         out.append("AFTER 5PM: most pickups were after 5")
+
+    # 9. single voice on a docs-in file that hasn't moved
+    if last_docs is not None and (cut - last_docs).days <= SINGLE_VOICE_DAYS:
+        moved = any(e.kind == "milestone" and e.data.get("stage") in MOVED_STAGES for e in seen)
+        if not moved:
+            voices = {str(e.data.get("voice")).split()[0].lower() for e in seen
+                      if e.kind == "touch" and e.data.get("voice")
+                      and str(e.data.get("voice")).split()[0].lower() not in ("unknown", "?")}
+            if len(voices) == 1:
+                texts = sum(1 for e in seen if e.kind == "touch" and (
+                    (e.data.get("channel") or "").lower() in ("text", "whatsapp")
+                    or "TEXT" in levers_mod.levers_for(e.data)))
+                who = next(iter(voices)).title()
+                out.append(f"SINGLE VOICE: docs in {(cut - last_docs).days}d, only {who} on it, {texts} texts"
+                           " - add a second voice / phone / text")
     return out
 
 
