@@ -35,6 +35,7 @@ from app.services import floor_ledger as fl  # noqa: E402
 from app.services import lead_timeline as lt  # noqa: E402
 from app.services import pick_flags as pf
 from app.services import lever_tests as lv  # noqa: E402
+from app.services import revival  # noqa: E402
 from app.services import prediction_log as pl  # noqa: E402
 
 HEADER = ["Pick Date", "Rank", "Arm", "Lead", "Event ID", "Color", "P 1d", "P 3d", "P 7d", "P 14d",
@@ -128,6 +129,7 @@ def cmd_pick(a) -> dict:
         "expected_docs_7d_if_all_worked": round(sum(r["p_7d"] for r in on_list), 2),
         "single_voice": single_voice,
         "lever_tests": lever_tests,
+        "revival": revival.revival_list(tl, day),
         "header": HEADER, "rows": rows,
     }
 
