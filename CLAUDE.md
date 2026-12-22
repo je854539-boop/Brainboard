@@ -7,9 +7,10 @@ These are the floor's rules, as Jose taught them. When a rule changes, change it
 - Brainboard is the brain for the CCS (Creative Capital Solutions) MCA brokerage floor.
   It reads the floor's calendar, notes, transcripts and bank statements and tells the
   floor who to work, when, and what to learn next.
-- **We are brokers, not the lender.** If the lender approves, we sell. The money is in
-  new merchants, but the edge is being the merchant's 2nd-5th position: clock their
-  positions and be first when they are ready for more.
+- **We are brokers, not the lender.** If the lender approves, we sell. We do first
+  positions and stacked positions (we have placed up to a 12th position). New merchants
+  bring the money in; the edge is being there for the next position, usually the
+  2nd-5th: clock their positions and be first when they are ready for more.
 - Goal: fund $1-2M a month. Big tickets ($250K+) go to steady revenue on long terms,
   usually as renewals or consolidations, and are lost on structure (term, monthly
   payment, LOC, price), not amount.

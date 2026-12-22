@@ -44,7 +44,9 @@ Work methods only. Small samples are marked; treat them as leads to test, not la
 - **Big numbers on weak files are a risk:** our two biggest fundings on stacked / short-term
   files ended in BK.
 
-## The 2nd-5th position clock
+## The position clock
+We do first positions and stacked positions (placed up to a 12th). The sweet spot is the
+2nd-5th: the merchant already knows how MCA works and has a payment history.
 - Every funded merchant and every big outside position gets a clock: 50% paid and payoff.
   Be first at 50%. Ask "how many payments left?" when the start date isn't known.
 - A paid-off merchant with a big history is the best renewal there is: stay on the clock,
