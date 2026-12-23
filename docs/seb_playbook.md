@@ -81,3 +81,53 @@ line before it goes in. Questions:
 Each answer becomes a rule in the form "when X, Seb does Y". The playbook grades
 each rule against outcomes, the same way the brain grades its picks. Rules that
 move files stay; rules that don't get rewritten with Seb.
+
+## Case study: how a big guy gets landed (Jimmy Smith's Auto Sales)
+
+This lead is BK/default, so it stays off every clock and list. It's kept here
+as the pattern Jose and Seb want the floor to learn. The deal paid: two
+fundings, $180K and $50K.
+
+**The merchant.** Car dealer, stated revenue $1.3M/mo. Statements show about
+$1.0-1.1M of real deposits. Already carrying Samson (about $68K/mo plus a July
+add-on), Newtek and an SBA EIDL.
+
+**The onion, layer by layer:**
+
+| Layer | What it looked like | What peeled it | Who |
+|---|---|---|---|
+| Reflex | Interested, but "the spouse sends the docs and won't" | Two voices texting and calling every day for about 6 weeks ("chipping away") | Seb + Nick |
+| Gatekeeper | The spouse holds the statements | A custom email straight to the gatekeeper; asking for only 4 months | Nick |
+| Pattern break | Still stalling | A gesture delivered to the dealership; he turned after it | the pod |
+| Close | Docs in 9/24 | App taken over the phone the same day | Shaun + Nick |
+| Competition | A broker promising a double funding | We got a real $180K done when that broker got none done | Shaun / Tony |
+
+**What he took in about two weeks of October:** Thoro (about $600K, $27,083/wk),
+Capital Assist ($169K, $11,700/wk), ours via Capital Marc ($180K @ 1.43, 22 wk),
+and ours via Emmy ($50K, $4,863/wk). There was also an "underwriting" debit from
+another shop on 10/2, so he was being shopped. That's about $1M of new money and
+roughly $55K/wk of new debits on top of Samson. His ending balance had already
+fallen from $118K (May) to $20K (Aug). First bounce 10/30, bankruptcy reported
+11/24.
+
+**What to copy:**
+1. **Big guys are gatekept.** Map the gatekeeper (spouse, bookkeeper, CFO,
+   accountant) and work them directly. Burton's bookkeeper and Scheel's CFO
+   are the same layer.
+2. **Two voices, every day, with a role each.** Persistence pair (Seb + Nick),
+   closer (Shaun), opener (Tony). That's the turnover persona in practice.
+   Every voice is a real person on the floor.
+3. **A pattern break when the cadence stalls.** It turned him.
+4. **Speed and a real approval beat promises.** He was being shopped. The broker
+   who lied lost; we funded.
+
+**What to do better next time (same merchant, bigger and safer ticket):**
+1. **Structure, not stack.** We came in as the 4th-5th position with $180K while
+   someone else wrote the $600K. A big guy's big ticket is the buyout or
+   consolidation into one first position. That's a bigger deal for us and a
+   merchant who can survive it (CLAUDE.md: big tickets are won on structure).
+2. **Read the balance trend before the second funding.** The $50K went in 10 days
+   after the $180K, on top of about $1M taken elsewhere. That one sat inside the
+   clawback window when he filed.
+3. **Route by risk.** A merchant who's shopping, with falling balances, goes to
+   funders that price for it, not to the funders we need for clean big tickets.
