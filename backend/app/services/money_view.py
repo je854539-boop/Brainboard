@@ -106,9 +106,25 @@ def _term_weeks(text: str) -> float | None:
     return n * 52 / 12
 
 
+def _voided(events):
+    """OFFER_VOID (Deal History): an "offer" that was only a number on the phone,
+    not a lender approval (Gaval 12/23). Every OFFER / APPROVED on or before it
+    stops counting."""
+    v = [e.at.date() for e in events if e.kind == "milestone" and e.data.get("stage") == "OFFER_VOID"]
+    return max(v) if v else None
+
+
+def _live_offer(e, void) -> bool:
+    return (e.kind == "milestone" and e.data.get("stage") in ("OFFER", "APPROVED")
+            and not (void and e.at.date() <= void))
+
+
 def _stage_events(events):
     out = []
+    void = _voided(events)
     for e in events:
+        if e.kind == "milestone" and e.data.get("stage") in ("OFFER", "APPROVED") and not _live_offer(e, void):
+            continue
         if e.kind == "milestone" and e.data.get("stage") in STAGE_MAP:
             out.append((e.at.date(), STAGE_MAP[e.data["stage"]]))
         if e.kind == "touch" and e.data.get("result") == "DOCS_PROMISED":
@@ -245,8 +261,8 @@ def pipeline_dollars(timelines, day: dt.date, sims: int = 4000, seed: int = 7) -
         stage = max((s for _, s in sev), key=LADDER.index) if sev else "OPEN"
         stage_on = max((d for d, s in sev if s == stage), default=None)
         stage_age = (day - stage_on).days if stage_on else None
-        offers = [parse_amount(e.data.get("evidence") or "") for e in seen
-                  if e.kind == "milestone" and e.data.get("stage") in ("OFFER", "APPROVED")]
+        void = _voided(seen)
+        offers = [parse_amount(e.data.get("evidence") or "") for e in seen if _live_offer(e, void)]
         offers = [o for o in offers if o]
         st = lt.lead_statements(seen, cut)
         rev = pos.statement_features(st, day).get("revenue_avg_3m") if st else None

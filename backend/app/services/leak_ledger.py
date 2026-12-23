@@ -35,8 +35,8 @@ LOOKBACK_DAYS = 120
 
 def _weight(seen, day, median_fund):
     cut = dt.datetime.combine(day, dt.time.min)
-    offers = [mv.parse_amount(e.data.get("evidence") or "") for e in seen
-              if e.kind == "milestone" and e.data.get("stage") in ("OFFER", "APPROVED")]
+    void = mv._voided(seen)
+    offers = [mv.parse_amount(e.data.get("evidence") or "") for e in seen if mv._live_offer(e, void)]
     offers = [o for o in offers if o]
     if offers:
         return offers[-1], "offer on file"
@@ -104,7 +104,8 @@ def leak_ledger(timelines, day: dt.date) -> dict:
             live["STUCK FILE"].append({**base, "fix": "build and submit the file, or log why it can't go"})
         if last_touch is None or (day - last_touch).days >= COLD_DAYS:
             live["COLD DOCS"].append({**base, "fix": "a touch today; docs-in files that went quiet a week rarely move"})
-        offer_ms = [e for e in ms if e.data.get("stage") in ("OFFER", "APPROVED")]
+        void = mv._voided(seen)
+        offer_ms = [e for e in ms if mv._live_offer(e, void)]
         if offer_ms and not ({"CONTRACT_SENT", "CONTRACT SENT", "SIGNED"} & stages):
             age = (day - offer_ms[-1].at.date()).days
             if age >= STALL_DAYS:
