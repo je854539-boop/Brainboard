@@ -469,6 +469,9 @@ _POS_AMT = re.compile(r"(?:took|takes|paid off|got|funded(?: for)?|renewed(?: \w
 _POS_NOT = re.compile(r"sba|eidl|bank loan|from the bank|with the bank|home|house|property|mortgage|truck loan|"
                       r"equipment loan|a/r|receivable|revenue|deposits|a month|/mo\b|per month|job|contract|project|bid", re.I)
 _PITCH = re.compile(r"if (?:i|we) got|let's say|we got|victor got|got him|offered|offer|approv|supposedly|would you", re.I)
+# Money owed TO the merchant ("vendor owes him 130K (lawsuit)", Burton 12/22) is a
+# receivable, not a position he carries.
+_OWED_TO = re.compile(r"\bowes?\s+(?:him|her|me|us|them)\b|\bowed\b|vendor|customer|client|lawsuit|suing|\bsue[ds]?\b", re.I)
 _LENDERS = re.compile(r"(apollo|mulligan|kapitus|forward|itria|world global|ondeck|on deck|fundation|square|spartan|bluevine|"
                       r"libertas|cfg|rowan|fenix|honest|revenued|newtek|capybara|kalamata|one park|litefund|swift|lend bug|"
                       r"swiss|wwfg|pearl|elevate|everest|cloudfund|velocity|headway|rapid|credibly|ocean|byzfunder|vox|"
@@ -521,7 +524,7 @@ def no_docs_big_position(events: list[lt.Event] | None, day: dt.date) -> dict | 
         for m in _POS_AMT.finditer(t):
             near = t[max(0, m.start() - 30):m.end() + 30]
             clause = re.split(r"[,.;/|]", t[max(0, m.start() - 30):m.start()])[-1] + m.group(0)
-            if _PITCH.search(clause):
+            if _PITCH.search(clause) or _OWED_TO.search(clause):
                 continue
             if _POS_NOT.search(near) and not _LENDERS.search(near):
                 continue
