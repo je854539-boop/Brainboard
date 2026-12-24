@@ -22,6 +22,14 @@ Work methods only. Small samples are marked; treat them as leads to test, not la
 - **Ask what's changed** when a promise is past 72 hours, instead of chasing again.
 - **Big tickets buy structure, not the number:** listen for term, monthly payment, LOC,
   price. Bring Victor in early when the ask is long-term, LOC or real-estate backed.
+- **"I want a line" (Jose, 12/23):** a line is NOT automatically the cheapest. It is
+  cheap only if he pays it back right away; maxed and left running a year, it gets
+  expensive and a weekly MCA can be cheaper. Ask two things:
+  1. "Is it because you want the cheapest form of capital, or a safety net you can
+     reach any time?"
+  2. "Are you walking away from weeklies?" Many merchants think a line is the product
+     that buys out 3+ positions. If so, it's a **buyout / consolidation** conversation.
+  A merchant tapped out on his current line (Burton, OnDeck) shows the expensive case.
 
 ## Between calls
 - **Text one specific ask** (app + statements tonight). Files that moved averaged ~4.6
