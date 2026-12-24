@@ -8,8 +8,13 @@ the brain reads a deal:
      (12/22): merchants doing $200K+/mo talk as much as smaller ones but send
      docs about half as often (11% of talks vs 25% under $200K). So on this
      list (every row is $200K+/mo) revenue alone is not the edge; the
-     $200K-500K band is the best fit, $500K-2M is the big-ticket lane
-     (structure, long terms), $2M+/mo is often banked and lowest.
+     $200K-500K band is the best fit for docs per talk, but $500K+ is the
+     big-ticket lane: 500K-2M weekly MCAs close on this floor (J L Edwards 1M
+     Mulligan, Jmh 1.5M Apollo, Caulfield 600K Thoro). Per Jose 12/23: banked
+     companies are NOT out -- bank lines and factoring have a ceiling, and when
+     they're maxed MCA is the fastest 500K-2M there is. So $2M+/mo scores as a
+     big ticket, and a sign the line is used up (MCA liens, a squeeze trigger)
+     moves it up. Dollars per talk, not docs per talk, is the yardstick.
   2. Reach -- what the floor's levers need: a mobile line (owner direct), an
      alt phone (second phone lever), an email (humans can send the ask).
   3. Position -- the position clock and buyouts: UCC liens from MCA funders
@@ -80,7 +85,7 @@ def attack_read(row: dict, enrich: dict | None = None, in_book: bool = False) ->
     elif rev < BANKED_LO:
         score += 16; reasons.append(f"${rev/1e3:,.0f}K/mo: big-ticket lane (sell structure: term, payment)")
     else:
-        score += 6; reasons.append(f"${rev/1e6:,.1f}M/mo: often banked, lowest fit")
+        score += 14; reasons.append(f"${rev/1e6:,.1f}M/mo: big ticket; banked often, but lines and factoring cap out")
     yrs = _f(row.get("years_in_business"))
     if yrs is not None:
         if yrs >= 5:
@@ -129,8 +134,11 @@ def attack_read(row: dict, enrich: dict | None = None, in_book: bool = False) ->
     if news and _GOOD_NEWS.search(news):
         score += 6; why.append(f"news: {news[:60]}")
 
+    if rev is not None and rev >= BANKED_LO and (liens or why):
+        score += 6; why.append("big company already on MCA or squeezed: bank line / factoring likely maxed")
+
     score = max(0.0, min(100.0, score))
-    big = rev is not None and BIG_LO <= rev < BANKED_LO
+    big = rev is not None and rev >= BIG_LO
     if why and score >= 45:
         tier = "A"
     elif score >= 40 or (why and score >= 30):
@@ -147,6 +155,7 @@ def attack_read(row: dict, enrich: dict | None = None, in_book: bool = False) ->
             plan.append("try the alt phone after 2 no-answers")
         plan.append("firm send time before hanging up; text the ask same day (human)")
         if big:
-            plan.append("big-ticket: ask positions, payments left, term he wants")
+            plan.append("big-ticket: ask positions, payments left, term he wants; "
+                        "is his bank line / factoring maxed? (that's the why-now)")
     return {**out, "score": round(score, 1), "tier": tier, "why_now": "; ".join(why),
             "reasons": reasons, "plan": " | ".join(plan)}
